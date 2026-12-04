@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { z } from "zod";
-import { McpConnection } from "../src/client.js";
+import { McpConnection, explainMcpError, looksLikeSseUrl } from "../src/client.js";
 
 describe("MCP client (in-memory server)", () => {
   it("kết nối, liệt kê tool, gọi tool", async () => {
@@ -29,5 +29,22 @@ describe("MCP client (in-memory server)", () => {
     expect(result).toBe("7");
 
     await conn.close();
+  });
+});
+
+describe("MCP: nhận diện SSE + lỗi dễ hiểu", () => {
+  it("địa chỉ /sse là server SSE", () => {
+    expect(looksLikeSseUrl("https://x.vn/mcp/sse?token=abc")).toBe(true);
+    expect(looksLikeSseUrl("https://x.vn/mcp")).toBe(false);
+  });
+  it("401 + OAuth 404 → báo token sai/hết hạn, không còn HTML", () => {
+    const msg = explainMcpError(
+      "HTTP 404: Invalid OAuth error response: SyntaxError: Unexpected token '<'. Raw body: <html><head><title>404 Not Found</title></head></html>",
+    );
+    expect(msg).toMatch(/token/);
+    expect(msg).not.toMatch(/<html>/);
+  });
+  it("không tìm thấy tên miền", () => {
+    expect(explainMcpError("getaddrinfo ENOTFOUND abc.invalid")).toMatch(/tên miền/);
   });
 });

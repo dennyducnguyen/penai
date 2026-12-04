@@ -115,6 +115,7 @@ import {
   listCustomTools,
   deleteCustomTool,
   createMcpServer,
+  updateMcpServer,
   listMcpServers,
   deleteMcpServer,
   setMcpVisibility,
@@ -482,6 +483,10 @@ const UpdateCronBody = z.object({
   name: z.string().trim().min(1).max(200).optional(),
   schedule: z.string().trim().min(1).max(100).optional(),
   prompt: z.string().trim().min(1).optional(),
+  /** Đổi agent chạy lịch. */
+  agentKey: z.string().trim().min(1).optional(),
+  /** Chạy ngay một lần (lịch lặp vẫn giữ nhịp cũ sau đó). */
+  runNow: z.boolean().optional(),
 });
 
 const CreateChannelBody = z.object({
@@ -2746,6 +2751,11 @@ export function buildApp(deps: AppDeps): FastifyInstance {
     const patch: Parameters<typeof updateCronJob>[3] = {};
     if (body.name) patch.name = body.name;
     if (body.prompt) patch.prompt = body.prompt;
+    if (body.agentKey) {
+      const agent = await getAgentByKey(db, req.authCtx, body.agentKey);
+      if (!agent) return reply.code(400).send({ error: `Agent không tồn tại: ${body.agentKey}` });
+      patch.agentId = agent.id;
+    }
     let schedule = job.schedule;
     let tz = job.timezone;
     try {
@@ -2770,6 +2780,15 @@ export function buildApp(deps: AppDeps): FastifyInstance {
         patch.nextRun = next;
       } else if (enable === false) {
         patch.enabled = false;
+      }
+      // Chạy ngay: đặt lần chạy kế tiếp = bây giờ → bộ hẹn giờ nhặt trong vòng một phút,
+      // chạy xong tự tính lần kế tiếp theo lịch.
+      if (body.runNow) {
+        if (/^at\s/i.test(schedule)) {
+          return reply.code(400).send({ error: "Lời nhắc một lần không chạy trước giờ hẹn được — tạo lịch «in 1m» để thử." });
+        }
+        patch.enabled = true;
+        patch.nextRun = now;
       }
     } catch (err) {
       return reply.code(400).send({ error: (err as Error).message });
@@ -3565,7 +3584,7 @@ export function buildApp(deps: AppDeps): FastifyInstance {
     const fm = parseSkillFrontmatter(b.content);
     const name = b.name?.trim() || fm.fields.name || "";
     const description = b.description?.trim() || fm.fields.description || "";
-    const slug = b.slug?.trim() || fm.fields.slug || (name ? slugify(name) : "");
+    const slug = slugify(b.slug?.trim() || fm.fields.slug || name || "");
     if (!slug || !name || !description) {
       return reply.code(400).send({
         error:
@@ -3598,7 +3617,7 @@ export function buildApp(deps: AppDeps): FastifyInstance {
     const fm = parseSkillFrontmatter(payload.skillMd);
     const name = fm.fields.name ?? "";
     const description = fm.fields.description ?? "";
-    const slug = b.slug?.trim() || fm.fields.slug || (name ? slugify(name) : "");
+    const slug = slugify(b.slug?.trim() || fm.fields.slug || name || "");
     if (!slug || !name || !description) {
       return reply.code(400).send({ error: "SKILL.md trong ZIP thiếu frontmatter name/description" });
     }
@@ -3877,6 +3896,7 @@ export function buildApp(deps: AppDeps): FastifyInstance {
           ...s,
           envEncrypted: undefined,
           oauthEncrypted: undefined,
+          hasEnv: !!s.envEncrypted,
           hasOauth: !!s.oauthEncrypted,
           connected: st?.connected ?? false,
           toolCount: st?.toolCount ?? 0,
@@ -3973,6 +3993,67 @@ export function buildApp(deps: AppDeps): FastifyInstance {
       });
     }
     return reply.code(201).send({ server: { id: s.id, name: s.name }, status });
+  });
+  // Sửa MCP server (đổi token/địa chỉ/lệnh…) rồi kết nối lại ngay — không phải xóa tạo lại
+  app.patch("/v1/mcp/:id", async (req, reply) => {
+    if (!requireRole(req, reply, "ws_admin")) return;
+    const { id } = req.params as { id: string };
+    const b = (req.body ?? {}) as {
+      name?: string; transport?: string; command?: string; args?: string[]; url?: string; env?: string | null;
+    };
+    const rows = await listMcpServers(db, req.authCtx);
+    const cur = rows.find((s) => s.id === id);
+    if (!cur) return reply.code(404).send({ error: "MCP server không tồn tại" });
+    if (cur.transport === "internal") return reply.code(400).send({ error: "Kết nối «PenAI Kênh» không sửa được — xóa rồi tạo lại" });
+    const input: Parameters<typeof updateMcpServer>[3] = {};
+    if (b.name !== undefined) {
+      const name = String(b.name).trim();
+      if (!name) return reply.code(400).send({ error: "Thiếu tên" });
+      if (rows.some((s) => s.id !== id && s.name === name)) return reply.code(409).send({ error: "Tên đã có MCP khác dùng" });
+      input.name = name;
+    }
+    if (b.transport !== undefined) {
+      if (!["stdio", "sse", "http"].includes(b.transport)) return reply.code(400).send({ error: "transport không hợp lệ" });
+      input.transport = b.transport as "stdio" | "sse" | "http";
+    }
+    const tr = input.transport ?? cur.transport;
+    if (tr === "stdio") {
+      if (b.command !== undefined) {
+        if (!String(b.command).trim()) return reply.code(400).send({ error: "Thiếu command" });
+        input.command = String(b.command).trim();
+        input.args = Array.isArray(b.args) ? b.args.map(String) : [];
+      }
+      if (input.transport) input.url = null;
+    } else {
+      if (b.url !== undefined) {
+        const url = String(b.url).trim();
+        try { new URL(url); } catch { return reply.code(400).send({ error: "URL không hợp lệ" }); }
+        input.url = url;
+      }
+      if (!(input.url ?? cur.url)) return reply.code(400).send({ error: "Thiếu URL" });
+      if (input.transport) { input.command = null; input.args = []; }
+    }
+    // env: undefined = giữ nguyên (ô để trống trong form) · "" / null = xóa
+    if (b.env !== undefined) input.envEncrypted = b.env && String(b.env).trim() ? encryptSecret(String(b.env).trim()) : null;
+    if ((input.url !== undefined && input.url !== cur.url) || (input.transport && input.transport !== cur.transport)) input.resetOauth = true;
+    const s = await updateMcpServer(db, req.authCtx, id, input);
+    if (!s) return reply.code(404).send({ error: "MCP server không tồn tại" });
+    let status: unknown = null;
+    if (deps.mcp) {
+      status = await deps.mcp.connectServer({
+        id: s.id,
+        workspaceId: req.authCtx.workspaceId,
+        name: s.name,
+        transport: s.transport,
+        command: s.command,
+        args: (s.args as string[]) ?? [],
+        url: s.url,
+        envEncrypted: s.envEncrypted,
+        visibility: (s.visibility as "workspace" | "granted") ?? "workspace",
+        oauthEncrypted: s.oauthEncrypted,
+      });
+    }
+    return { server: { id: s.id, name: s.name }, status };
   });
   app.delete("/v1/mcp/:id", async (req, reply) => {
     if (!requireRole(req, reply, "ws_admin")) return;

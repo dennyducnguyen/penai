@@ -7,6 +7,7 @@ import {
   InMemoryTransport,
   McpConnection,
   UnauthorizedError,
+  explainMcpError,
   type McpServer,
   createOauthProvider,
   finishMcpAuth,
@@ -263,8 +264,8 @@ export class McpManager {
         st.error = "Cần đăng nhập OAuth — mở link đăng nhập trong dashboard";
         logger.info(`MCP "${srv.name}": chờ người dùng đăng nhập OAuth`);
       } else {
-        st.error = (err as Error).message;
-        logger.warn(`MCP "${srv.name}": kết nối lỗi — ${st.error}`);
+        st.error = explainMcpError((err as Error).message);
+        logger.warn(`MCP "${srv.name}": kết nối lỗi — ${(err as Error).message}`);
       }
     }
     st.reconnectAttempts = rt.reconnectAttempts;
@@ -425,7 +426,7 @@ export class McpManager {
       const tools = await conn.listTools();
       return { ok: true, tools: tools.map((t) => t.name) };
     } catch (err) {
-      return { ok: false, tools: [], error: (err as Error).message };
+      return { ok: false, tools: [], error: explainMcpError((err as Error).message) };
     } finally {
       await conn.close().catch(() => {});
     }

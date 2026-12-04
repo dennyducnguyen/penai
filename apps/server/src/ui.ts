@@ -2202,6 +2202,43 @@ export const INDEX_HTML = `<!doctype html>
   }
 
   // ---- Cron: lịch chạy agent — quản trị viên tạo ở đây, hoặc agent tự tạo khi chat (tool cron_*) ----
+  var CRON_PRESETS = '<option value="">— Chọn nhanh —</option><option value="0 8 * * *">8:00 hằng ngày</option><option value="0 8 * * 1-5">8:00 thứ Hai–thứ Sáu</option><option value="30 17 * * 1-5">17:30 thứ Hai–thứ Sáu</option><option value="0 9 * * 1">9:00 sáng thứ Hai hằng tuần</option><option value="0 8 1 * *">8:00 ngày 1 hằng tháng</option><option value="every 2h">Mỗi 2 giờ</option><option value="every 30m">Mỗi 30 phút</option><option value="in 2m">Một lần, sau 2 phút (để thử)</option>';
+  // Sửa lịch: tên, agent, lịch, nội dung việc (prompt) — lưu bằng PATCH /v1/cron/:id
+  function openCronEdit(r, onDone) {
+    var d = el("dialog", { style: "width:720px;max-width:95vw;padding:20px" });
+    d.innerHTML = "<h3 style='margin:0 0 10px'>Sửa lịch</h3>" +
+      '<label>Tên lịch</label><input id="ceName" style="width:100%">' +
+      '<div class="row" style="margin-top:8px"><div style="flex:1"><label>Agent chạy</label><select id="ceAgent" style="width:100%"></select></div>' +
+      '<div style="flex:1"><label>Lịch</label><input id="ceSched" style="width:100%"></div>' +
+      '<div style="flex:1"><label>Mẫu có sẵn</label><select id="cePreset" style="width:100%">' + CRON_PRESETS + "</select></div></div>" +
+      '<div class="muted" style="font-size:.78rem;margin-top:4px">Đang chạy: <b>' + esc(r.scheduleText || r.schedule) + "</b>. Cú pháp: <code>0 8 * * *</code> = 8:00 hằng ngày (phút giờ ngày tháng thứ) · <code>every 2h</code> · <code>in 30m</code> · <code>at 2026-12-31 08:00</code>. Đổi lịch sẽ tự bật lại lịch.</div>" +
+      '<label style="margin-top:10px">Việc agent làm mỗi lần chạy (câu lệnh / prompt)</label><textarea id="cePrompt" rows="10" style="width:100%;resize:vertical;font-family:inherit"></textarea>' +
+      '<div class="muted" style="font-size:.78rem">Viết như nhắn cho agent: cần làm gì, lấy dữ liệu ở đâu, trả kết quả dạng nào. Kết quả gửi về: ' + esc(r.deliverText || "chỉ lưu ở nút Lịch sử") + ".</div>" +
+      '<div class="row" style="margin-top:12px"><button id="ceSave">Lưu</button><button id="ceClose" class="ghost">Đóng</button><span id="ceMsg" class="muted"></span></div>';
+    document.body.appendChild(d); d.showModal();
+    $("#ceName", d).value = r.name || "";
+    $("#ceSched", d).value = r.schedule || "";
+    $("#cePrompt", d).value = r.prompt || "";
+    fillAgentSelect(d, "#ceAgent", r.agentKey || null);
+    $("#cePreset", d).onchange = function () { if (this.value) $("#ceSched", d).value = this.value; };
+    function close() { d.close(); d.remove(); }
+    $("#ceClose", d).onclick = close;
+    $("#ceSave", d).onclick = function () {
+      var body = {};
+      var name = $("#ceName", d).value.trim(), sched = $("#ceSched", d).value.trim(), prompt = $("#cePrompt", d).value.trim(), ag = $("#ceAgent", d).value;
+      if (!name || !sched || !prompt) { $("#ceMsg", d).innerHTML = '<span class="err">Nhập đủ tên, lịch và việc cần làm</span>'; return; }
+      if (name !== r.name) body.name = name;
+      if (sched !== r.schedule) body.schedule = sched;
+      if (prompt !== (r.prompt || "")) body.prompt = prompt;
+      if (ag && ag !== r.agentKey) body.agentKey = ag;
+      if (!Object.keys(body).length) { close(); return; }
+      $("#ceSave", d).disabled = true;
+      api("/v1/cron/" + r.id, { method: "PATCH", body: body })
+        .then(function () { toast("Đã lưu lịch"); close(); onDone(); })
+        .catch(function (e) { $("#ceSave", d).disabled = false; $("#ceMsg", d).innerHTML = '<span class="err">' + esc(e.message) + "</span>"; });
+    };
+  }
+
   PAGES.cron = function () {
     var m = page("Cron & lịch hẹn", "Agent chạy theo lịch: báo cáo định kỳ, nhắc việc. Người dùng cũng có thể nhờ agent đặt lịch ngay trong lúc chat.");
     var info = card(m);
@@ -2209,9 +2246,9 @@ export const INDEX_HTML = `<!doctype html>
       '<div style="font-size:.86rem;line-height:1.55">💡 <b>Agent tự đặt lịch khi chat</b>: người dùng nhắn kiểu <i>"nhắc tôi 8h sáng mai gọi anh Nam"</i>, <i>"30 phút nữa báo tôi"</i>, <i>"sáng thứ Hai hằng tuần gửi tôi tóm tắt tin tức"</i> — agent tạo lịch bằng tool <code>cron_create</code>, tới giờ tự chạy và <b>gửi kết quả về đúng cuộc trò chuyện</b> đó (Telegram, Zalo… hoặc trang Chat). Lịch agent tạo hiện ở bảng dưới với cột "Tạo bởi" / "Gửi về". ' +
       'Giới hạn: lịch lặp tối thiểu 5 phút một lần, mỗi người tối đa 20 lịch đang bật. Tắt tính năng cho một agent: Agents → Sửa → bỏ tick <code>cron_create</code>.</div>';
     var c = card(m, "Tạo lịch (quản trị viên)");
-    c.innerHTML += '<div class="row"><input id="jName" placeholder="Tên lịch, vd Báo cáo sáng" style="flex:1"><select id="jAgent" style="flex:1"></select><input id="jSched" placeholder="0 8 * * 1-5" style="flex:1"></div>' +
+    c.innerHTML += '<div class="row"><input id="jName" placeholder="Tên lịch, vd Báo cáo sáng" style="flex:1"><select id="jAgent" style="flex:1"></select><input id="jSched" placeholder="0 8 * * 1-5" style="flex:1"><select id="jPreset" style="flex:1" title="Chọn mẫu lịch có sẵn, sau đó có thể sửa lại ô lịch">' + CRON_PRESETS + '</select></div>' +
       '<div class="muted" id="jHint" style="font-size:.78rem;margin-top:4px">Lịch: <code>in 30m</code> (sau 30 phút) · <code>at 2026-10-01 08:00</code> (một lần) · <code>every 2h</code> (mỗi 2 giờ) · cron <code>0 8 * * *</code> (8:00 hằng ngày), <code>30 17 * * 1-5</code> (17:30 thứ Hai–thứ Sáu).</div>' +
-      '<label>Việc agent làm mỗi lần chạy (kết quả xem ở nút "Lịch sử")</label><textarea id="jPrompt" rows="2" style="width:100%"></textarea>' +
+      '<label>Việc agent làm mỗi lần chạy (kết quả xem ở nút "Lịch sử")</label><textarea id="jPrompt" rows="4" style="width:100%"></textarea>' +
       '<div class="row" style="margin-top:8px"><button id="jCreate">Tạo</button><span id="jMsg" class="muted"></span></div>';
     fillAgentSelect(c, "#jAgent", null);
     var listC = card(m, "Danh sách");
@@ -2244,7 +2281,7 @@ export const INDEX_HTML = `<!doctype html>
           var once = /^at\\s/i.test(r.schedule);
           var state = r.enabled ? '<span class="pill ok">đang bật</span>' : (once && r.lastRun ? '<span class="pill">đã chạy xong</span>' : '<span class="pill">tạm dừng</span>');
           tr.innerHTML =
-            "<td>" + esc(r.name) + "</td>" +
+            "<td>" + esc(r.name) + (r.prompt ? '<div class="muted" style="font-size:.74rem;max-width:280px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="' + esc(r.prompt) + '">📝 ' + esc(r.prompt) + "</div>" : "") + "</td>" +
             "<td><code>" + esc(r.agentKey || "") + "</code></td>" +
             "<td>" + esc(r.scheduleText || r.schedule) + '<div class="muted" style="font-size:.72rem"><code>' + esc(r.schedule) + "</code>" + (r.timezone ? " · " + esc(r.timezone) : " · giờ máy chủ") + "</div></td>" +
             "<td class='muted'>" + (r.enabled ? esc(r.nextRunText || "") : (r.lastRunText ? "lần cuối " + esc(r.lastRunText) : "")) + "</td>" +
@@ -2256,6 +2293,19 @@ export const INDEX_HTML = `<!doctype html>
           runs.onclick = function () { openRuns(r); };
           td.appendChild(runs);
           if (isAdmin()) {
+            var edt = el("button", { "class": "ghost sm" }, "Sửa");
+            edt.onclick = function () { openCronEdit(r, load); };
+            td.appendChild(document.createTextNode(" ")); td.appendChild(edt);
+            if (!once) {
+              var rn = el("button", { "class": "ghost sm", title: "Chạy một lần ngay bây giờ (trong vòng ~20 giây), rồi tiếp tục theo lịch" }, "▶ Chạy ngay");
+              rn.onclick = function () {
+                rn.disabled = true;
+                api("/v1/cron/" + r.id, { method: "PATCH", body: { runNow: true } })
+                  .then(function () { toast("Đã xếp chạy ngay — xem kết quả ở nút Lịch sử sau ít phút"); load(); })
+                  .catch(function (e) { rn.disabled = false; toast(e.message, 1); });
+              };
+              td.appendChild(document.createTextNode(" ")); td.appendChild(rn);
+            }
             var tog = el("button", { "class": "ghost sm" }, r.enabled ? "Tạm dừng" : "Bật");
             tog.onclick = function () {
               api("/v1/cron/" + r.id, { method: "PATCH", body: { enabled: !r.enabled } })
@@ -2274,6 +2324,7 @@ export const INDEX_HTML = `<!doctype html>
       }).catch(function (e) { listC.innerHTML = '<span class="err">' + esc(e.message) + "</span>"; });
     }
 
+    $("#jPreset").onchange = function () { if (this.value) $("#jSched").value = this.value; };
     $("#jCreate").onclick = function () {
       var name = $("#jName").value.trim(), sched = $("#jSched").value.trim(), prompt = $("#jPrompt").value.trim();
       if (!name || !sched || !prompt) { $("#jMsg").innerHTML = '<span class="err">Nhập đủ tên, lịch và việc cần làm</span>'; return; }
@@ -2551,8 +2602,54 @@ export const INDEX_HTML = `<!doctype html>
     };
   }
 
+  // Sửa MCP server: đổi tên, địa chỉ (token mới), lệnh, header — lưu xong kết nối lại ngay
+  function openMcpEdit(r, reload) {
+    var dlg = el("dialog", { style: "width:640px;max-width:95vw;padding:20px" });
+    var stdio = r.transport === "stdio";
+    dlg.innerHTML = '<h3 style="margin-top:0">Sửa MCP: ' + esc(r.name) + '</h3>' +
+      '<label>Tên</label><input id="meName" style="width:100%">' +
+      '<label style="margin-top:8px">Transport</label><select id="meTr"><option value="http">http (streamable)</option><option value="sse">sse</option><option value="stdio">stdio (chạy lệnh)</option></select>' +
+      '<div id="meUrlW"><label style="margin-top:8px">URL server</label><input id="meUrl" style="width:100%" placeholder="https://..."><div class="muted" style="font-size:.8rem">Token nằm trong URL (…?token=…) thì dán cả URL mới vào đây. Địa chỉ kết thúc bằng /sse sẽ tự nối kiểu sse.</div></div>' +
+      '<div id="meCmdW"><label style="margin-top:8px">Command + args (cách nhau dấu cách)</label><input id="meCmd" style="width:100%"></div>' +
+      '<label style="margin-top:8px">Biến môi trường / HTTP header (mỗi dòng KEY=value)</label><textarea id="meEnv" rows="3" style="width:100%" placeholder="' + esc(r.hasEnv ? "Đang có giá trị đã lưu (ẩn) — để trống = giữ nguyên" : "Authorization=Bearer xxx") + '"></textarea>' +
+      (r.hasEnv ? '<label style="display:flex;gap:6px;align-items:center;font-size:.85rem"><input id="meEnvClear" type="checkbox" style="width:auto"> Xóa giá trị đã lưu</label>' : "") +
+      '<div class="row" style="margin-top:14px"><button id="meSave">Lưu và kết nối lại</button><button id="meClose" class="ghost">Đóng</button><span id="meMsg" class="muted"></span></div>';
+    document.body.appendChild(dlg); dlg.showModal();
+    $("#meName", dlg).value = r.name || "";
+    $("#meTr", dlg).value = stdio ? "stdio" : r.transport;
+    $("#meUrl", dlg).value = r.url || "";
+    $("#meCmd", dlg).value = stdio ? ((r.command || "") + " " + (r.args || []).join(" ")).trim() : "";
+    function sync() { var s = $("#meTr", dlg).value === "stdio"; $("#meUrlW", dlg).style.display = s ? "none" : ""; $("#meCmdW", dlg).style.display = s ? "" : "none"; }
+    $("#meTr", dlg).onchange = sync; sync();
+    function close() { dlg.close(); dlg.remove(); }
+    $("#meClose", dlg).onclick = close;
+    $("#meSave", dlg).onclick = function () {
+      var tr = $("#meTr", dlg).value;
+      var body = { name: $("#meName", dlg).value.trim(), transport: tr };
+      if (tr === "stdio") {
+        var parts = $("#meCmd", dlg).value.trim().split(" ").filter(function (x) { return x; });
+        if (!parts.length) { $("#meMsg", dlg).innerHTML = '<span class="err">Thiếu command</span>'; return; }
+        body.command = parts[0]; body.args = parts.slice(1);
+      } else {
+        body.url = $("#meUrl", dlg).value.trim();
+        if (!body.url) { $("#meMsg", dlg).innerHTML = '<span class="err">Thiếu URL</span>'; return; }
+      }
+      var envV = $("#meEnv", dlg).value.trim();
+      if (envV) body.env = envV;
+      else if ($("#meEnvClear", dlg) && $("#meEnvClear", dlg).checked) body.env = "";
+      $("#meSave", dlg).disabled = true; $("#meMsg", dlg).textContent = "Đang lưu và kết nối...";
+      api("/v1/mcp/" + r.id, { method: "PATCH", body: body }).then(function (j) {
+        var st = j.status || {};
+        if (st.connected) { toast("Đã lưu — kết nối OK, " + st.toolCount + " tool"); close(); reload(); return; }
+        $("#meSave", dlg).disabled = false;
+        $("#meMsg", dlg).innerHTML = st.needsAuth ? '<span class="ok">Đã lưu — máy chủ cần đăng nhập OAuth: đóng hộp này rồi bấm «Đăng nhập» ở dòng MCP.</span>' : '<span class="err">Đã lưu nhưng chưa kết nối được: ' + esc(st.error || "?") + "</span>";
+        reload();
+      }).catch(function (e) { $("#meSave", dlg).disabled = false; $("#meMsg", dlg).innerHTML = '<span class="err">' + esc(e.message) + "</span>"; });
+    };
+  }
+
   PAGES.mcp = crudPage({
-    title: "MCP Servers", sub: "Kết nối MCP server (stdio / sse / http, hoặc «PenAI Kênh» nội bộ để agent nhắn tin, đăng bài, trả lời bình luận trên các kênh của chính PenAI) — kết nối ngay, tự kết nối lại khi rớt (ping 30s), hỗ trợ OAuth cho server http/sse. Phạm vi granted = cấp cho từng agent trong trang Agents. Người dùng granted = chỉ người dùng kênh chat được cấp (nút Người dùng) mới dùng được tool.",
+    title: "MCP Servers", sub: "Kết nối MCP server (stdio / sse / http, hoặc «PenAI Kênh» nội bộ để agent nhắn tin, đăng bài, trả lời bình luận trên các kênh của chính PenAI) — kết nối ngay, tự kết nối lại khi rớt (ping 30s), hỗ trợ OAuth cho server http/sse. Cột «Phạm vi»: Mọi agent, hoặc Chỉ agent được cấp (tick ở trang Agents → Sửa). Cột «Người dùng»: Mọi người, hoặc Chỉ người được cấp (nút Người dùng). Token hết hạn / đổi địa chỉ: bấm «Sửa».",
     list: "/v1/mcp", key: "servers", cols: ["Tên", "Transport", "Nguồn", "Trạng thái", "Phạm vi", "Người dùng", ""],
     formHtml:
       '<div class="row"><input id="mName" placeholder="Tên"><select id="mTr"><option value="stdio">stdio (chạy lệnh)</option><option value="http">http (streamable)</option><option value="sse">sse</option><option value="internal">PenAI Kênh (nội bộ)</option></select></div>' +
@@ -2600,7 +2697,8 @@ export const INDEX_HTML = `<!doctype html>
       // Phạm vi: workspace (mọi agent) | granted (cấp trong trang Agents)
       var tdVis = el("td");
       var sel = el("select", { "class": "sm", style: "padding:4px" });
-      sel.innerHTML = '<option value="workspace"' + (r.visibility === "workspace" ? " selected" : "") + '>workspace</option><option value="granted"' + (r.visibility === "granted" ? " selected" : "") + '>granted</option>';
+      sel.innerHTML = '<option value="workspace"' + (r.visibility === "workspace" ? " selected" : "") + '>Mọi agent</option><option value="granted"' + (r.visibility === "granted" ? " selected" : "") + '>Chỉ agent được cấp</option>';
+      sel.title = "Mọi agent: mọi agent trong workspace dùng được tool của MCP này. Chỉ agent được cấp: tick MCP này ở trang Agents → Sửa của từng agent.";
       sel.onchange = function () {
         api("/v1/mcp/" + r.id + "/visibility", { method: "POST", body: { visibility: sel.value } })
           .then(function () { toast("Đã đổi phạm vi"); reload(); }).catch(function (e) { toast(e.message, 1); reload(); });
@@ -2611,7 +2709,8 @@ export const INDEX_HTML = `<!doctype html>
       // Chính sách người dùng: all (mọi user đã pair) | granted (cấp từng người)
       var tdUser = el("td");
       var selU = el("select", { "class": "sm", style: "padding:4px" });
-      selU.innerHTML = '<option value="all"' + (r.userPolicy === "granted" ? "" : " selected") + '>all</option><option value="granted"' + (r.userPolicy === "granted" ? " selected" : "") + '>granted</option>';
+      selU.innerHTML = '<option value="all"' + (r.userPolicy === "granted" ? "" : " selected") + '>Mọi người</option><option value="granted"' + (r.userPolicy === "granted" ? " selected" : "") + '>Chỉ người được cấp</option>';
+      selU.title = "Mọi người: ai chat với agent cũng dùng được tool. Chỉ người được cấp: chọn từng người ở nút Người dùng.";
       selU.onchange = function () {
         api("/v1/mcp/" + r.id + "/user-policy", { method: "POST", body: { userPolicy: selU.value } })
           .then(function () { toast("Đã đổi chính sách người dùng"); reload(); }).catch(function (e) { toast(e.message, 1); reload(); });
@@ -2623,6 +2722,12 @@ export const INDEX_HTML = `<!doctype html>
       tdUser.appendChild(ug);
       tr.insertBefore(tdUser, td);
 
+      if (r.transport !== "internal") {
+        var ed = el("button", { "class": "ghost sm" }, "Sửa");
+        ed.onclick = function () { openMcpEdit(r, reload); };
+        td.insertBefore(ed, td.firstChild);
+        td.insertBefore(document.createTextNode(" "), ed.nextSibling);
+      }
       var rc = el("button", { "class": "ghost sm" }, "Kết nối lại");
       rc.onclick = function () {
         rc.disabled = true; rc.textContent = "Đang nối...";

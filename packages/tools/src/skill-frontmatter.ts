@@ -26,8 +26,25 @@ export function parseSkillFrontmatter(raw: string): SkillFrontmatter {
   const fields: Record<string, string> = {};
   const tags: string[] = [];
   let lastKey = "";
+  // Khối nhiều dòng kiểu YAML: "description: >" / "|" / ">-" / "|-" rồi các dòng thụt lề
+  let block: { key: string; fold: boolean; lines: string[] } | null = null;
+  const flush = () => {
+    if (!block) return;
+    const text = block.fold
+      ? block.lines.map((l) => l.trim()).join(" ").replace(/\s+/g, " ").trim()
+      : block.lines.map((l) => l.replace(/^\s{0,2}/, "")).join("\n").trim();
+    if (text) fields[block.key] = text;
+    block = null;
+  };
 
   for (const line of m[1]!.split(/\r?\n/)) {
+    if (block) {
+      if (/^\s+\S/.test(line) || line.trim() === "") {
+        block.lines.push(line);
+        continue;
+      }
+      flush();
+    }
     const listItem = /^\s*-\s+(.*)$/.exec(line);
     if (listItem && lastKey) {
       const val = stripQuotes(listItem[1]!.trim());
@@ -40,6 +57,10 @@ export function parseSkillFrontmatter(raw: string): SkillFrontmatter {
     const key = kv[1]!.toLowerCase();
     const value = kv[2]!.trim();
     lastKey = key;
+    if (/^[|>][+-]?$/.test(value)) {
+      block = { key, fold: value.startsWith(">"), lines: [] };
+      continue;
+    }
     if (key === "tags") {
       const inline = /^\[(.*)\]$/.exec(value);
       if (inline) {
@@ -57,6 +78,7 @@ export function parseSkillFrontmatter(raw: string): SkillFrontmatter {
     }
     if (value) fields[key] = stripQuotes(value);
   }
+  flush();
 
   return { fields, tags, body: raw.slice(m[0].length).trim() };
 }

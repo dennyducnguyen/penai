@@ -24,6 +24,48 @@ export interface McpRichResult {
   links: string[];
 }
 
+/** URL có đoạn cuối "/sse" (vd https://x.com/mcp/sse?token=…) → server SSE. */
+export function looksLikeSseUrl(url: string): boolean {
+  try {
+    return /\/sse\/?$/i.test(new URL(url).pathname);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Đổi lỗi kết nối MCP (thường là tiếng Anh, kèm cả trang HTML) thành câu tiếng Việt
+ * người dùng hiểu được + việc cần làm. Giữ một đoạn chi tiết gốc ngắn để tra cứu.
+ */
+export function explainMcpError(message: string): string {
+  const raw = (message ?? "").replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim();
+  const detail = raw.length > 160 ? raw.slice(0, 160) + "…" : raw;
+  const tail = detail ? ` (Chi tiết: ${detail})` : "";
+  if (/Invalid OAuth error response|invalid_token|\b401\b|Unauthorized|invalid or missing token/i.test(raw)) {
+    return (
+      "Máy chủ MCP từ chối truy cập (401 — chưa xác thực): token/khóa trong địa chỉ hoặc trong header sai, " +
+      "đã hết hạn hoặc đã bị thu hồi. Lấy token mới từ nơi cấp MCP này rồi bấm «Sửa» để thay." + tail
+    );
+  }
+  if (/\b403\b|Forbidden/i.test(raw)) {
+    return "Máy chủ MCP từ chối (403 — không đủ quyền): tài khoản/token này không được dùng MCP đó." + tail;
+  }
+  if (/\b404\b|Not Found/i.test(raw)) {
+    return (
+      "Không tìm thấy MCP ở địa chỉ này (404): kiểm tra lại URL (thường kết thúc bằng /mcp hoặc /sse), " +
+      "hoặc thử transport «sse»." + tail
+    );
+  }
+  if (/ENOTFOUND|EAI_AGAIN/i.test(raw)) return "Không tìm thấy tên miền của máy chủ MCP — kiểm tra lại URL." + tail;
+  if (/ECONNREFUSED|ECONNRESET|fetch failed|socket hang up|ETIMEDOUT|timed? ?out/i.test(raw)) {
+    return "Không kết nối được tới máy chủ MCP (máy chủ tắt, sai cổng hoặc mạng chặn) — thử lại sau hoặc kiểm tra URL." + tail;
+  }
+  if (/ENOENT|spawn/i.test(raw)) {
+    return "Không chạy được lệnh của MCP (stdio): lệnh không có trên máy chủ — kiểm tra lại command." + tail;
+  }
+  return raw || "Lỗi không rõ khi kết nối MCP";
+}
+
 /**
  * Bọc 1 kết nối MCP client. Kết nối tới server (stdio), liệt kê tool, gọi tool.
  * Dùng để đưa tool của MCP server vào ToolRegistry của agent.
@@ -98,7 +140,26 @@ export class McpConnection {
     }
     if (!cfg.url) throw new Error(`${cfg.transport} cần url`);
     if (cfg.transport === "http") {
-      await this.connectHttp(cfg.url, cfg.headers, cfg.authProvider);
+      // Địa chỉ kiểu ".../sse" là server SSE (chuẩn cũ) — người dùng hay chọn nhầm
+      // "http"; nối thẳng bằng SSE thay vì báo lỗi khó hiểu.
+      if (looksLikeSseUrl(cfg.url)) {
+        await this.connectSse(cfg.url, cfg.headers, cfg.authProvider);
+        return;
+      }
+      try {
+        await this.connectHttp(cfg.url, cfg.headers, cfg.authProvider);
+      } catch (err) {
+        // Server chỉ có SSE trả 404/405 cho POST streamable → thử lại bằng SSE
+        if (err instanceof UnauthorizedError || !/\b(404|405)\b/.test((err as Error).message ?? "")) throw err;
+        if (/OAuth/i.test((err as Error).message ?? "")) throw err;
+        await this.client.close().catch(() => {});
+        this.client = new Client({ name: "penai", version: "0.1.0" }, { capabilities: {} });
+        try {
+          await this.connectSse(cfg.url, cfg.headers, cfg.authProvider);
+        } catch {
+          throw err; // SSE cũng hỏng → báo lỗi gốc của http
+        }
+      }
       return;
     }
     if (cfg.transport === "sse") {

@@ -134,6 +134,7 @@ export async function updateCronJob(
     enabled?: boolean;
     nextRun?: Date;
     timezone?: string | null;
+    agentId?: string;
   },
 ): Promise<CronJobRow | null> {
   const set: Partial<typeof cronJobs.$inferInsert> = {};
@@ -143,6 +144,7 @@ export async function updateCronJob(
   if (patch.enabled !== undefined) set.enabled = patch.enabled;
   if (patch.nextRun !== undefined) set.nextRun = patch.nextRun;
   if (patch.timezone !== undefined) set.timezone = patch.timezone;
+  if (patch.agentId !== undefined) set.agentId = patch.agentId;
   if (Object.keys(set).length === 0) return getCronJob(db, ctx, id);
   const rows = await withWorkspace(db, ctx, (tx) =>
     tx.update(cronJobs).set(set).where(eq(cronJobs.id, id)).returning(),
