@@ -111,17 +111,24 @@ export interface ZipSkillPayload {
  */
 export function readSkillZip(zipBuf: Buffer): ZipSkillPayload {
   const zip = new AdmZip(zipBuf);
-  const entries = zip.getEntries().filter((e) => !e.isDirectory);
+  // Bỏ rác của macOS / Windows trước khi đếm (ZIP nén trên Mac có __MACOSX/ và ._*)
+  const entries = zip.getEntries().filter((e) => {
+    if (e.isDirectory) return false;
+    const n = e.entryName.replaceAll("\\", "/");
+    const base = n.slice(n.lastIndexOf("/") + 1);
+    return !n.startsWith("__MACOSX/") && !base.startsWith("._") && base !== ".DS_Store" && base.toLowerCase() !== "thumbs.db";
+  });
   if (entries.length === 0) throw new Error("ZIP rỗng");
   if (entries.length > ZIP_MAX_ENTRIES) throw new Error(`ZIP quá ${ZIP_MAX_ENTRIES} file`);
 
   const names = entries.map((e) => e.entryName.replaceAll("\\", "/"));
-  let prefix = "";
-  if (!names.includes("SKILL.md")) {
-    const cand = names.find((n) => /^[^/]+\/SKILL\.md$/.test(n));
-    if (!cand) throw new Error("Không thấy SKILL.md ở gốc ZIP (hoặc trong 1 thư mục cấp 1)");
-    prefix = cand.slice(0, cand.indexOf("/") + 1);
-  }
+  // SKILL.md ở gốc hoặc trong thư mục (kể cả lồng nhiều cấp, vd "skills/ten-skill/SKILL.md");
+  // không phân biệt hoa thường (skill.md, Skill.md). Chọn cái nằm nông nhất.
+  const isSkillMd = (n: string) => /(^|\/)skill\.md$/i.test(n);
+  const cands = names.filter(isSkillMd).sort((a, b) => a.split("/").length - b.split("/").length);
+  const cand = cands[0];
+  if (!cand) throw new Error("Không thấy file SKILL.md trong ZIP");
+  const prefix = cand.slice(0, cand.lastIndexOf("/") + 1);
 
   let skillMd = "";
   const files: Array<{ path: string; contentB64: string }> = [];
@@ -137,7 +144,7 @@ export function readSkillZip(zipBuf: Buffer): ZipSkillPayload {
     if (data.length > ZIP_MAX_FILE_BYTES) throw new Error(`File ${rel} quá 100MB`);
     total += data.length;
     if (total > ZIP_MAX_TOTAL_BYTES) throw new Error("ZIP giải nén vượt 100MB");
-    if (rel === "SKILL.md") {
+    if (name === cand) {
       skillMd = data.toString("utf8");
       continue;
     }

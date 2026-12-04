@@ -1285,6 +1285,12 @@ return res.text || "(agent không trả về nội dung)";
                   "5. Khi người dùng yêu cầu sửa skill/file của skill và bạn có quyền Quản lý: dùng update_skill để chỉ thêm/thay/xóa đúng file được yêu cầu; không publish lại cả thư mục vì có thể làm mất file khác.\n" +
                   "6. Sau khi hoàn thành một quy trình phức tạp có thể lặp lại (nhiều bước tool), cân nhắc đóng gói thành skill bằng publish_skill để lần sau dùng lại.",
               );
+            } else if (agentSkills.length === 0 && !(opts.disabledTools ?? []).includes("publish_skill")) {
+              parts.push(
+                "# Skills\nChưa có skill nào. Khi người dùng nhờ tạo / lưu một skill (kỹ năng, quy trình dùng lại): " +
+                  "viết skills-draft/<ten-skill>/SKILL.md (frontmatter name + description) và các file tham chiếu (references/…) bằng write_file, " +
+                  "rồi gọi publish_skill với thư mục đó.",
+              );
             } else if (agentSkills.length > 60) {
               parts.push(
                 `# Skills\nCó ${agentSkills.length} skill khả dụng — quá nhiều để liệt kê. ` +

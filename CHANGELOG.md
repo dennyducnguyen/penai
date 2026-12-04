@@ -4,6 +4,22 @@
 (tăng số LỚN khi có thay đổi phải làm thêm bước thủ công lúc nâng cấp; số VỪA khi thêm tính năng;
 số NHỎ khi sửa lỗi).
 
+## 1.24.0 — 2026-12-05
+
+- **Cron & lịch hẹn — sửa lịch ngay trên Dashboard**: mỗi lịch có nút **Sửa** mở hộp sửa tên, agent chạy, lịch và **nội dung việc agent làm (prompt)** trong ô soạn lớn — kể cả lịch do agent tự tạo khi chat. Trước đây chỉ tạm dừng hoặc xóa được.
+- **Nút ▶ Chạy ngay** cho lịch lặp: chạy thử một lần trong vòng ~20 giây (kết quả ở nút **Lịch sử**, và gửi về cuộc trò chuyện nếu lịch do agent tạo), sau đó vẫn chạy theo lịch cũ.
+- Bảng lịch hiện dòng tóm tắt prompt dưới tên lịch (rê chuột xem đủ); ô tạo lịch có danh sách **mẫu lịch có sẵn** (8:00 hằng ngày, thứ Hai–thứ Sáu, mỗi 2 giờ, thử sau 2 phút…) để không phải nhớ cú pháp cron.
+- **MCP — nút Sửa**: đổi tên, URL (dán URL có token mới), lệnh, header/biến môi trường, transport rồi tự kết nối lại — không phải xóa tạo lại MCP khi token hết hạn.
+- **MCP — báo lỗi dễ hiểu**: thay thông báo tiếng Anh kèm cả trang HTML (vd `HTTP 404: Invalid OAuth error response…`) bằng câu tiếng Việt nói rõ nguyên nhân và việc cần làm: token sai/hết hạn (401), không đủ quyền (403), sai địa chỉ (404), không tìm thấy tên miền, máy chủ không phản hồi.
+- **MCP — tự nhận server SSE**: địa chỉ kết thúc bằng `/sse` mà chọn transport `http` vẫn kết nối được (tự dùng kiểu SSE); server chỉ hỗ trợ SSE trả 404/405 cũng tự thử lại bằng SSE.
+- **MCP — cột Phạm vi / Người dùng có chữ dễ hiểu**: "Mọi agent / Chỉ agent được cấp" và "Mọi người / Chỉ người được cấp" thay cho `workspace` / `granted` / `all` (rê chuột để xem giải thích).
+- **Skill — nạp ZIP chắc hơn**: nhận `SKILL.md` viết thường (`skill.md`), nằm trong thư mục lồng nhiều cấp (vd `skills/ten-skill/SKILL.md`); bỏ qua rác của macOS (`__MACOSX`, `._*`, `.DS_Store`) trước khi đếm giới hạn 60 file.
+- **Skill — mô tả nhiều dòng**: frontmatter `description: >` / `|` (kiểu YAML hay gặp trong skill mẫu trên mạng) nay đọc đúng nội dung thay vì lưu thành ký tự `>`. Skill nạp trước đây bị lỗi này: nạp lại ZIP hoặc bấm Sửa để cập nhật mô tả.
+- **Skill — slug luôn chuẩn hóa** (bỏ dấu, khoảng trắng) kể cả khi gõ tay hoặc ghi trong frontmatter, tránh tên thư mục lạ.
+- **Agent tự tạo skill dễ hơn**: mô tả tool `publish_skill` hướng dẫn rõ cách tạo thư mục skill kèm file tham chiếu (`references/…`, `scripts/…`); agent chưa có skill nào cũng được nhắc cách tạo khi người dùng nhờ "lưu thành skill".
+
+Cập nhật: `sudo penai update`. Không có migration, không phải làm gì thêm.
+
 ## 1.23.0 — 2026-11-16
 
 - **Sandbox cho lệnh agent chạy — kiểm khi cập nhật, cài bổ sung bằng một lệnh**: sandbox (vùng cách ly bằng bubblewrap) giữ cho lệnh agent chạy chỉ thấy thư mục làm việc của nó, không đọc được bí mật của PenAI hay file khác trên máy chủ. Nay `sudo penai update` kiểm lại sau mỗi lần cập nhật và nhắc nếu máy chưa có; lệnh mới **`sudo penai install-sandbox`** cài gói còn thiếu, cấp quyền cần thiết và bật sandbox. Cài mới: phần kết quả cuối có dòng **Sandbox** báo rõ đã có hay chưa.

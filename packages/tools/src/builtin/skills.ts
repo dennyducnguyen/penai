@@ -53,6 +53,9 @@ export const publishSkillTool: ToolHandler<typeof publishSchema> = {
   description:
     "Đăng ký một thư mục skill (SKILL.md + scripts/ + references/) thành skill dùng lại được. " +
     "SKILL.md cần frontmatter (--- name: ... description: ... ---). " +
+    "Cách tạo: dùng write_file viết skills-draft/<ten-skill>/SKILL.md (frontmatter + hướng dẫn từng bước), " +
+    "thêm file tham chiếu nếu cần (references/*.md, scripts/*, mẫu biểu) và nhắc tới chúng trong SKILL.md bằng đường dẫn tương đối, " +
+    "rồi gọi publish_skill path=skills-draft/<ten-skill>. Skill đã có thì sửa bằng update_skill, không publish lại. " +
     "Skill mới mặc định chỉ cấp cho chính bạn; admin có thể mở cho agent khác trong dashboard.",
   schema: publishSchema,
   async execute(args, toolCtx) {
@@ -68,7 +71,7 @@ export const publishSkillTool: ToolHandler<typeof publishSchema> = {
     const fm = parseSkillFrontmatter(raw);
     const name = fm.fields.name ?? "";
     const description = fm.fields.description ?? "";
-    const slug = fm.fields.slug || (name ? slugify(name) : "");
+    const slug = slugify(fm.fields.slug || name || "");
     if (!name || !description || !slug) {
       throw new Error("SKILL.md thiếu frontmatter name/description (slug tự sinh từ name)");
     }

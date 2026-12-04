@@ -38,6 +38,22 @@ describe("parseSkillFrontmatter", () => {
   });
 });
 
+describe("parseSkillFrontmatter — khối nhiều dòng", () => {
+  it("description: > gộp các dòng thụt lề thành một dòng", () => {
+    const fm = parseSkillFrontmatter(
+      "---\nname: Báo cáo\ndescription: >\n  Dùng khi cần lập báo cáo\n  doanh thu tuần.\nlicense: MIT\n---\nnội dung",
+    );
+    expect(fm.fields.description).toBe("Dùng khi cần lập báo cáo doanh thu tuần.");
+    expect(fm.fields.license).toBe("MIT");
+    expect(fm.body).toBe("nội dung");
+  });
+
+  it("description: |- giữ xuống dòng, ở cuối frontmatter", () => {
+    const fm = parseSkillFrontmatter("---\nname: A\ndescription: |-\n  dòng 1\n  dòng 2\n---\nx");
+    expect(fm.fields.description).toBe("dòng 1\ndòng 2");
+  });
+});
+
 describe("slugify", () => {
   it("bỏ dấu tiếng Việt và chuẩn hóa", () => {
     expect(slugify("Viết Email Chuyên Nghiệp")).toBe("viet-email-chuyen-nghiep");

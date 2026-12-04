@@ -647,6 +647,43 @@ export async function createMcpServer(
   return rows[0]!;
 }
 
+/**
+ * Sửa MCP server (tên, địa chỉ, lệnh, header/biến môi trường, transport http↔sse).
+ * Trường undefined = giữ nguyên; envEncrypted null = xóa. Đổi địa chỉ/transport thì
+ * bỏ phiên OAuth cũ (token của máy chủ cũ không dùng được cho máy chủ mới).
+ */
+export async function updateMcpServer(
+  db: Db,
+  ctx: WorkspaceContext,
+  id: string,
+  input: {
+    name?: string;
+    transport?: "stdio" | "sse" | "http";
+    command?: string | null;
+    args?: string[];
+    url?: string | null;
+    envEncrypted?: string | null;
+    resetOauth?: boolean;
+  },
+): Promise<McpServerRow | null> {
+  const patch: Partial<typeof mcpServers.$inferInsert> = {};
+  if (input.name !== undefined) patch.name = input.name;
+  if (input.transport !== undefined) patch.transport = input.transport;
+  if (input.command !== undefined) patch.command = input.command;
+  if (input.args !== undefined) patch.args = input.args;
+  if (input.url !== undefined) patch.url = input.url;
+  if (input.envEncrypted !== undefined) patch.envEncrypted = input.envEncrypted;
+  if (input.resetOauth) patch.oauthEncrypted = null;
+  if (Object.keys(patch).length === 0) {
+    const rows = await withWorkspace(db, ctx, (tx) => tx.select().from(mcpServers).where(eq(mcpServers.id, id)));
+    return rows[0] ?? null;
+  }
+  const rows = await withWorkspace(db, ctx, (tx) =>
+    tx.update(mcpServers).set(patch).where(eq(mcpServers.id, id)).returning(),
+  );
+  return rows[0] ?? null;
+}
+
 export async function listMcpServers(db: Db, ctx: WorkspaceContext) {
   return withWorkspace(db, ctx, (tx) => tx.select().from(mcpServers));
 }
