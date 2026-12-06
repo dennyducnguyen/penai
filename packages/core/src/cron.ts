@@ -260,6 +260,16 @@ export function formatInZone(at: Date, timezone?: string | null): string {
   return `${pad(w.hour)}:${pad(w.minute)} ${WEEKDAY_VI[w.weekday] ?? ""} ${pad(w.day)}/${pad(w.month)}/${w.year}`;
 }
 
+/** 00:00 của ngày "YYYY-MM-DD" theo múi giờ → thời điểm tuyệt đối (lọc lịch sử theo ngày). */
+export function startOfLocalDay(dateKey: string, timezone?: string | null): Date {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateKey);
+  if (!m) throw new Error(`Ngày không hợp lệ: ${dateKey} (dùng YYYY-MM-DD)`);
+  return wallClockToDate(
+    { year: Number(m[1]), month: Number(m[2]), day: Number(m[3]), hour: 0, minute: 0, second: 0 },
+    timezone || serverTimeZone(),
+  );
+}
+
 /** "YYYY-MM-DD" của ngày hiện tại theo múi giờ — "hôm nay" của agent. */
 export function localDateKey(at: Date, timezone?: string | null): string {
   const w = wallClockOf(at, timezone || serverTimeZone());
