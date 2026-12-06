@@ -282,6 +282,7 @@ import {
   type ResolvedAuth,
 } from "./web-auth.js";
 import { registerLibraryRoutes } from "./library.js";
+import { handleSessionList, hasHistoryQuery, registerSessionHistoryRoutes } from "./session-history.js";
 import { registerInboxRoutes } from "./inbox.js";
 import { registerMetaRoutes, unregisterMetaWebhook } from "./meta-channels.js";
 import { registerMetaAppRoutes } from "./meta-apps.js";
@@ -3047,9 +3048,15 @@ export function buildApp(deps: AppDeps): FastifyInstance {
   });
 
   // ===== Sessions =====
-  app.get("/v1/sessions", async (req) => {
+  app.get("/v1/sessions", async (req, reply) => {
+    // Có tham số lọc (agent / from / to / limit / offset) → chia trang + số tin + kênh
+    if (hasHistoryQuery(req.query as Record<string, unknown>)) {
+      return handleSessionList(db, deps.config.timezone, req, reply);
+    }
     return { sessions: await listSessions(db, req.authCtx) };
   });
+  // Xuất nội dung chat nhiều phiên (lọc agent + thời gian) — rút kiến thức cập nhật skill
+  registerSessionHistoryRoutes(app, { db, timezone: deps.config.timezone });
 
   app.post("/v1/sessions", async (req, reply) => {
     if (!requireChat(req, reply)) return;

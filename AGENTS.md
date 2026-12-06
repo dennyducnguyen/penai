@@ -68,6 +68,7 @@ Báo người dùng: phiên bản cũ → mới và danh sách "Thay đổi" mà
 | Claude chậm vì nhiều người/kênh/lịch hẹn dùng cùng lúc ("Chờ quá … trong hàng đợi") | Xem: `sudo penai cli-concurrency`. Nâng số tiến trình Claude chạy song song: `sudo penai cli-concurrency 2` (mỗi tiến trình ~220 MB RAM, không cần khởi động lại). Và đặt model dự phòng (dòng dưới) |
 | Bot im lặng khi Claude hết hạn mức hoặc quá tải | Dashboard → Agents → Cấu hình → "Model dự phòng" → ＋ Thêm model dự phòng (nên khác provider, vd agent Claude thì dự phòng bằng `codex`). Model chính lỗi, hết hạn mức hoặc chờ quá lâu thì tự chuyển |
 | Lệnh agent chạy (tool `exec`) cần cách ly với máy chủ / `doctor` báo sandbox không đạt | `sudo penai install-sandbox` (cài bubblewrap + quyền AppArmor, tự khởi động lại dịch vụ). Không có sandbox agent vẫn chạy lệnh được, chỉ là không cách ly. Bắt buộc cách ly: `PENAI_EXEC_SANDBOX=required` trong `penai.env`. Chi tiết: [docs/cai-dat.md](docs/cai-dat.md) |
+| Đọc lại lịch sử chat theo agent / khoảng ngày (rút kiến thức cập nhật skill, prompt) | API `GET /v1/sessions?agent=&from=&to=` (danh sách + số tin) và `GET /v1/sessions/export?agent=&from=&to=&format=md` (nội dung nhiều phiên một lần) bằng khóa `psk_`. Chi tiết: [docs/lich-su-chat.md](docs/lich-su-chat.md) |
 | Xem lỗi | `sudo penai logs -n 200` |
 | Sao lưu thủ công | `sudo penai backup` (thêm `--with-data` để lấy cả file người dùng) |
 | Quay về bản trước | `sudo penai rollback --yes` |

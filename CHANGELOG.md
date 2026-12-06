@@ -4,6 +4,13 @@
 (tăng số LỚN khi có thay đổi phải làm thêm bước thủ công lúc nâng cấp; số VỪA khi thêm tính năng;
 số NHỎ khi sửa lỗi).
 
+## 1.25.0 — 2026-12-06
+
+- **Đọc lịch sử chat qua API, lọc theo agent và khoảng thời gian**: `GET /v1/sessions` nhận thêm `agent` (key hoặc id), `from`, `to` (ngày `YYYY-MM-DD` theo múi giờ doanh nghiệp, `to` tính trọn ngày; hoặc mốc giờ ISO), `limit`, `offset` — trả về tổng số phiên, trang kế, số tin nhắn, giờ tin đầu/cuối và kênh chat của từng phiên. Không kèm tham số thì vẫn trả như cũ.
+- **API mới `GET /v1/sessions/export`**: lấy nội dung chat của nhiều phiên một lần (JSON, hoặc Markdown với `format=md`) — dùng để rút đoạn chat cho AI tổng hợp kiến thức, cập nhật skill / prompt. Mặc định chỉ lấy lời người dùng và câu trả lời của agent; `tools=1` kèm cả lượt gọi tool. Mỗi lần xuất được ghi vào nhật ký kiểm tra. Hướng dẫn: [docs/lich-su-chat.md](docs/lich-su-chat.md).
+
+Cập nhật: `sudo penai update`. Không có migration, không phải làm gì thêm.
+
 ## 1.24.0 — 2026-12-05
 
 - **Cron & lịch hẹn — sửa lịch ngay trên Dashboard**: mỗi lịch có nút **Sửa** mở hộp sửa tên, agent chạy, lịch và **nội dung việc agent làm (prompt)** trong ô soạn lớn — kể cả lịch do agent tự tạo khi chat. Trước đây chỉ tạm dừng hoặc xóa được.
