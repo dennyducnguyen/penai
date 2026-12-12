@@ -48,6 +48,11 @@ export function makeWorkflowToolApi(svc: WorkflowService, db: Db, ctx: Workspace
     const rows = await listWorkflows(db, ctx);
     return canManage ? rows : rows.filter(chatAllowed);
   };
+  /** Chạy được: quy trình mình quản lý, hoặc đã bật "Cho chạy từ chat". */
+  const mustRun = async (id: string): Promise<WorkflowRow> => {
+    const row = await mustSee(id);
+    return canManage && !chatAllowed(row) ? svc.mustManage(ctx, row.id) : row;
+  };
   const mustSee = async (id: string): Promise<WorkflowRow> => {
     const row = await svc.mustGet(ctx, id);
     if (!canManage && !chatAllowed(row)) throw new WorkflowError(`Không có quy trình "${id}" được phép chạy từ cuộc trò chuyện này`, 404);
@@ -106,7 +111,7 @@ export function makeWorkflowToolApi(svc: WorkflowService, db: Db, ctx: Workspace
       wrap(async () => {
         const row = await mustSee(id);
         const out: Record<string, unknown> = { ...svc.describeRow(row), definition: row.definition };
-        if (canManage) {
+        if (svc.canManage(ctx, row) && canManage) {
           const wh = svc.webhookInfo(row);
           if (wh) out.webhookUrl = wh.url;
           const runs = await listWorkflowRuns(db, ctx, row.id, { limit: 1 });
@@ -168,7 +173,7 @@ export function makeWorkflowToolApi(svc: WorkflowService, db: Db, ctx: Workspace
     test: (input) =>
       wrap(async () => {
         needManage();
-        const row = await mustSee(input.id);
+        const row = await svc.mustManage(ctx, input.id);
         const r = await svc.runAndWait(ctx, row.id, {
           inputs: input.inputs ?? {},
           triggerType: "test",
@@ -183,7 +188,7 @@ export function makeWorkflowToolApi(svc: WorkflowService, db: Db, ctx: Workspace
 
     run: (input) =>
       wrap(async () => {
-        const row = await mustSee(input.id);
+        const row = await mustRun(input.id);
         const req = {
           inputs: input.inputs ?? {},
           triggerType: via === "mcp" ? ("mcp" as const) : ("agent" as const),
@@ -202,6 +207,7 @@ export function makeWorkflowToolApi(svc: WorkflowService, db: Db, ctx: Workspace
     runs: (input) =>
       wrap(async () => {
         const row = await mustSee(input.id);
+        if (input.runId && (await getWorkflowRun(db, ctx, input.runId))?.workflowId !== row.id) throw new WorkflowError("Không có lần chạy này", 404);
         if (input.runId) return runSummary(input.runId, true);
         const runs = await listWorkflowRuns(db, ctx, row.id, { limit: input.limit, ...(input.status ? { status: input.status } : {}) });
         if (!runs.length) return `"${row.name}" chưa chạy lần nào${row.nextRunAt ? ` — lần chạy theo lịch kế tiếp ${row.nextRunAt.toISOString()}` : ""}.`;

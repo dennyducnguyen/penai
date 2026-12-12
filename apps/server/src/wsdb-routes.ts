@@ -8,6 +8,10 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { hasRole } from "@penai/shared";
 import {
+  isAgentScoped,
+  listAgents,
+  recordAudit,
+  setWsdbTableAgents,
   wsdbAuditList,
   wsdbInsertRows,
   wsdbListSnapshots,
@@ -43,6 +47,8 @@ const TableBody = z.object({
   autoId: z.boolean().optional(),
   timestamps: z.boolean().optional(),
   preview: z.boolean().optional(),
+  /** Thuộc agent nào (rỗng = chung của workspace). */
+  agentIds: z.array(z.string().uuid()).max(200).optional(),
 });
 
 /** CSV → mảng dòng (RFC 4180: dấu ngoặc kép, xuống dòng trong ô, "" = "). Tự nhận dấu phân cách , ; tab. */
@@ -119,7 +125,16 @@ export function registerWsdbRoutes(app: FastifyInstance, deps: { svc: WsdbServic
       const info = await svc.schema(c.ctx);
       const q = req.query as { format?: string };
       if (q.format === "text") return { text: await svc.schemaText(c.ctx) };
-      return { ...info, usage: await svc.usage(c.ctx).catch(() => ({})), canWrite: c.allow !== "read", enabled: svc.cfg.enabled };
+      const { usage, agents } = await svc.usage(c.ctx).catch(() => ({ usage: {}, agents: {} as Record<string, string[]> }));
+      const showSuggest = hasRole(req.authCtx.role, "ws_admin");
+      const tables = info.tables.map((t) => ({
+        ...t,
+        agentIds: t.agentIds.filter((a) => c.ctx.agentIds === undefined || c.ctx.agentIds.includes(a)),
+        canWrite: t.canWrite && c.allow !== "read",
+        // Bảng chưa gắn agent: gợi ý theo quy trình đang dùng bảng
+        ...(showSuggest && !t.agentIds.length && agents[t.name]?.length ? { suggestedAgentIds: agents[t.name] } : {}),
+      }));
+      return { ...info, tables, usage, canWrite: c.allow !== "read", limited: isAgentScoped(c.ctx), enabled: svc.cfg.enabled };
     } catch (err) {
       return fail(reply, err);
     }
@@ -245,8 +260,27 @@ export function registerWsdbRoutes(app: FastifyInstance, deps: { svc: WsdbServic
       if (p.data.preview) return { sql: sqlText };
       const c = caller(req, reply, "write");
       if (!c) return;
-      await svc.query(c, { sql: sqlText });
+      await svc.query({ ...c, ...(p.data.agentIds?.length ? { newTableAgentIds: p.data.agentIds } : {}) }, { sql: sqlText });
+      if (!isAgentScoped(c.ctx) && p.data.agentIds?.length) await setWsdbTableAgents(svc.rawDb, c.ctx, p.data.name, p.data.agentIds);
       return { ok: true, sql: sqlText };
+    } catch (err) {
+      return fail(reply, err);
+    }
+  });
+
+  /** Bảng thuộc agent nào — chỉ quản trị viên đổi (người vai trò Vận hành bị giới hạn chỉ thấy bảng của agent mình). */
+  app.put("/v1/db/tables/:table/agents", async (req, reply) => {
+    if (!hasRole(req.authCtx.role, "ws_admin")) return reply.code(403).send({ error: "Cần quyền quản trị" });
+    const p = z.object({ agentIds: z.array(z.string().uuid()).max(200) }).safeParse(req.body ?? {});
+    if (!p.success) return reply.code(400).send({ error: "agentIds phải là danh sách id agent" });
+    const table = tableOf(req);
+    try {
+      if (!(await svc.schema(req.authCtx)).tables.some((t) => t.name === table)) return reply.code(404).send({ error: `Không có bảng "${table}"` });
+      const known = new Set((await listAgents(svc.rawDb, req.authCtx)).map((a) => a.id));
+      if (p.data.agentIds.some((id) => !known.has(id))) return reply.code(400).send({ error: "Có agent không tồn tại" });
+      await setWsdbTableAgents(svc.rawDb, req.authCtx, table, p.data.agentIds);
+      await recordAudit(svc.rawDb, req.authCtx, "wsdb.table_agents", { table, agentIds: p.data.agentIds });
+      return { ok: true, agentIds: p.data.agentIds };
     } catch (err) {
       return fail(reply, err);
     }
@@ -377,6 +411,7 @@ export function registerWsdbRoutes(app: FastifyInstance, deps: { svc: WsdbServic
   app.get("/v1/db/audit", async (req, reply) => {
     const c = caller(req, reply, "read");
     if (!c) return;
+    if (isAgentScoped(c.ctx)) return reply.code(403).send({ error: "Nhật ký CSDL chỉ dành cho người không bị giới hạn theo agent" });
     const limit = Number((req.query as { limit?: string }).limit ?? 100) || 100;
     return { entries: await wsdbAuditList(svc.rawDb, c.ctx, limit) };
   });
@@ -390,6 +425,7 @@ export function registerWsdbRoutes(app: FastifyInstance, deps: { svc: WsdbServic
   app.post("/v1/db/snapshots", async (req, reply) => {
     const c = caller(req, reply, "write");
     if (!c) return;
+    if (isAgentScoped(c.ctx)) return reply.code(403).send({ error: "Bản chụp gồm mọi bảng của workspace — nhờ quản trị viên chụp" });
     try {
       return await wsdbTakeSnapshot(svc.rawDb, c.ctx, { manual: true, keep: svc.cfg.snapshotKeep, maxBytes: svc.cfg.snapshotMaxMb * 1024 * 1024 });
     } catch (err) {

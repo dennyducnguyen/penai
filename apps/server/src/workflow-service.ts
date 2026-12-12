@@ -19,7 +19,11 @@ import {
 } from "@penai/shared";
 import {
   addWorkflowRunSteps,
+  AGENT_SCOPE_DENIED,
+  agentInScope,
+  anyAgentInScope,
   appendMessage,
+  assertWsdbStatements,
   claimDueWorkflows,
   countEnabledWorkflows,
   createSession,
@@ -28,7 +32,10 @@ import {
   deleteWorkflow,
   failInterruptedWorkflowRuns,
   finishWorkflowRun,
-  getActiveMemberRole,
+  loadMemberContext,
+  ownsAllAgents,
+  wsdbTableAgents,
+  wsdbTablesOf,
   getAgentByKey,
   getChannelSession,
   getWorkflow,
@@ -38,6 +45,7 @@ import {
   getWorkspaceSecretMeta,
   checkWsdbSql,
   listAgents,
+  isAgentScoped,
   listChannels,
   listCustomTools,
   listInboxThreads,
@@ -85,9 +93,9 @@ import {
 } from "@penai/core";
 import { createDefaultToolRegistry, isUrlAllowed, slugify, type ToolContext } from "@penai/tools";
 import { isInboxChannelKind, isPersonalChannelKind } from "@penai/channels";
-import { agentOpts, buildLoopDeps, buildWorkspaceRegistry, reasoningEffortOf, systemContext, type RuntimeDeps } from "./agent-runtime.js";
+import { agentOpts, buildLoopDeps, computeMcpAccess, buildWorkspaceRegistry, reasoningEffortOf, systemContext, type RuntimeDeps } from "./agent-runtime.js";
 import { channelHandlers, scheduleOnChannelQueue } from "./channels-runtime.js";
-import { execSandboxFor } from "./library-paths.js";
+import { agentLibraryDir, execSandboxFor } from "./library-paths.js";
 import { createOutboundCollector } from "./web-chat.js";
 import { allowForRole, getWsdbService } from "./wsdb-service.js";
 
@@ -256,7 +264,7 @@ export class WorkflowService {
           .map((c) => ({ name: c.name, description: c.description, parameters: c.paramsSchema, custom: true, requiresApproval: c.requiresApproval })),
       ].filter((t, i, arr) => arr.findIndex((x) => x.name === t.name) === i || customNames.has(t.name));
     }
-    if (want("mcp")) out.mcp = this.rt.mcp?.catalogFor(ctx.workspaceId) ?? [];
+    if (want("mcp")) out.mcp = await this.mcpCatalog(ctx);
     if (want("agents")) {
       const agents = await listAgents(this.db, ctx);
       out.agents = agents.map((a) => ({ key: a.key, name: a.name, provider: a.provider, model: a.model }));
@@ -285,6 +293,107 @@ export class WorkflowService {
       }
     }
     return out;
+  }
+
+  /** MCP dùng được trong quy trình; người bị giới hạn chỉ thấy MCP / tool đã cấp cho agent của họ. */
+  private async mcpCatalog(ctx: WorkspaceContext, agentIds: readonly string[] = ctx.agentIds ?? []) {
+    const all = this.rt.mcp?.catalogFor(ctx.workspaceId) ?? [];
+    if (!isAgentScoped(ctx)) return all;
+    const allowed = new Map<string, Set<string>>();
+    for (const agentId of agentIds) {
+      if (!agentInScope(ctx, agentId)) continue;
+      const access = await computeMcpAccess(this.rt, ctx, agentId);
+      for (const s of all) {
+        const f = access?.get(s.serverId);
+        if (!f) continue;
+        const set = allowed.get(s.serverId) ?? new Set<string>();
+        for (const t of s.tools) if (!f.deny?.has(t.name) && (f.allow === null || f.allow.has(t.name))) set.add(t.name);
+        allowed.set(s.serverId, set);
+      }
+    }
+    return all
+      .map((s) => ({ ...s, tools: s.tools.filter((t) => allowed.get(s.serverId)?.has(t.name)) }))
+      .filter((s) => s.tools.length);
+  }
+
+  // ======================= thuộc agent nào =======================
+
+  /** Agent được nhắc tới trong quy trình: bước nhờ agent, kênh gửi tin, bảng dữ liệu, quy trình con. */
+  async referencedAgents(ctx: WorkspaceContext, defs: WorkflowDefinition[]): Promise<string[][]> {
+    const [agents, channels, tables, wfs] = await Promise.all([
+      listAgents(this.db, ctx),
+      listChannels(this.db, ctx),
+      wsdbTableAgents(this.db, ctx).catch(() => new Map<string, string[]>()),
+      listWorkflows(this.db, ctx),
+    ]);
+    const schema = wsdbSchemaName(ctx.workspaceId);
+    const channelAgent = (ref: unknown): string | null => {
+      if (typeof ref !== "string") return null;
+      const r = ref.trim().toLowerCase();
+      return channels.find((c) => c.id === ref || `${c.kind}:${c.name}`.toLowerCase() === r || c.name.toLowerCase() === r)?.agentId ?? null;
+    };
+    const out: string[][] = [];
+    for (const def of defs) {
+      const ids = new Set<string>();
+      const add = (id: string | null | undefined) => {
+        if (id) ids.add(id);
+      };
+      const sqls: string[] = [];
+      walkSteps(def.steps ?? [], (s) => {
+        if (typeof s.agent === "string") add(agents.find((a) => a.key === s.agent)?.id);
+        add(channelAgent(s.channel));
+        if (s.deliver && typeof s.deliver === "object") add(channelAgent((s.deliver as { channel?: unknown }).channel));
+        if (s.type === "subworkflow") wfs.find((w) => w.id === s.workflow || w.slug === s.workflow)?.agentIds.forEach(add);
+        if (s.type === "db" && typeof s.table === "string") tables.get(s.table)?.forEach(add);
+        if (s.type === "db" && typeof s.sql === "string" && tables.size) sqls.push(s.sql);
+      });
+      add(channelAgent(def.settings?.notifyOnError?.channel));
+      for (const q of sqls) {
+        const t = await wsdbTablesOf(q, schema);
+        for (const name of [...(t?.reads ?? []), ...(t?.writes ?? [])]) tables.get(name)?.forEach(add);
+      }
+      out.push([...ids]);
+    }
+    return out;
+  }
+
+  /** Agent gắn cho quy trình sắp lưu. Người bị giới hạn: phải nằm trọn trong phạm vi của họ. */
+  private async agentsForSave(actor: WorkflowActor, def: WorkflowDefinition, wanted: string[] | undefined): Promise<string[]> {
+    const ctx = actor.ctx;
+    const ids = wanted ? [...new Set(wanted)] : undefined;
+    if (ids?.length) {
+      const known = new Set((await listAgents(this.db, ctx)).map((a) => a.id));
+      if (ids.some((id) => !known.has(id))) throw new WorkflowError(`Có agent không tồn tại hoặc ngoài phạm vi — ${AGENT_SCOPE_DENIED}`, 403);
+    }
+    if (!isAgentScoped(ctx)) return ids ?? [];
+    if (ids?.length) return ids;
+    if (!ctx.agentIds?.length) throw new WorkflowError(AGENT_SCOPE_DENIED, 403);
+    if (ids) throw new WorkflowError("Chọn ít nhất một agent cho quy trình này", 400);
+    if (actor.agentId && agentInScope(ctx, actor.agentId)) return [actor.agentId];
+    const refs = ((await this.referencedAgents(ctx, [def]))[0] ?? []).filter((id) => agentInScope(ctx, id));
+    return refs.length ? refs : ctx.agentIds;
+  }
+
+  canManage(ctx: WorkspaceContext, row: WorkflowRow): boolean {
+    return hasRole(ctx.role, "operator") && ownsAllAgents(ctx, row.agentIds);
+  }
+
+  /** Quy trình mà người này được sửa / chạy (thuộc trọn các agent của họ). */
+  async mustManage(ctx: WorkspaceContext, idOrSlug: string): Promise<WorkflowRow> {
+    const row = await this.mustGet(ctx, idOrSlug);
+    if (!ownsAllAgents(ctx, row.agentIds)) {
+      throw new WorkflowError(`Quy trình "${row.name}" dùng chung với agent ngoài phạm vi của bạn — chỉ xem. Nhờ quản trị viên, hoặc tạo bản sao.`, 403);
+    }
+    return row;
+  }
+
+  /** Đổi "Thuộc agent" mà không tạo phiên bản mới. */
+  async setAgents(actor: WorkflowActor, id: string, agentIds: string[]): Promise<WorkflowRow> {
+    const cur = await this.mustManage(actor.ctx, id);
+    const ids = await this.agentsForSave(actor, cur.definition as unknown as WorkflowDefinition, agentIds);
+    const row = await updateWorkflowMeta(this.db, actor.ctx, cur.id, { agentIds: ids });
+    await recordAudit(this.db, actor.ctx, "workflow.agents", { id: cur.id, agentIds: ids });
+    return row!;
   }
 
   /** Danh mục rút gọn dùng cho validator (kiểm tên kênh/tool/MCP/agent). */
@@ -331,12 +440,20 @@ export class WorkflowService {
       for (const j of jobs) {
         try {
           const chk = await checkWsdbSql(j.sql, schema);
+          await assertWsdbStatements(this.db, ctx, chk);
           if (chk.destructive && !j.confirm) {
             res.errors.push({ path: `${j.label}.sql`, message: "Câu lệnh có thể xóa nhiều dữ liệu (DROP, TRUNCATE, DELETE/UPDATE không WHERE, xóa cột) — thêm WHERE, hoặc đặt \"confirm\": true nếu đúng ý" });
           }
         } catch (e) {
           res.errors.push({ path: `${j.label}.sql`, message: (e as Error).message });
         }
+      }
+      if (isAgentScoped(ctx)) {
+        walkSteps(res.definition.steps ?? [], (st, path) => {
+          if (st?.type === "shell" || (st?.type === "tool" && st.tool === "exec")) {
+            res.errors.push({ path: `${path} (${st.id})`, message: "Bước chạy lệnh máy chủ chỉ dành cho quy trình do quản trị viên đứng tên — bỏ bước này, hoặc nhờ quản trị viên" });
+          }
+        });
       }
       res.ok = res.errors.length === 0;
     }
@@ -369,8 +486,8 @@ export class WorkflowService {
    * cờ approved chỉ giữ khi bản trước đã có đúng bước đó (cùng id + loại + tool/lệnh)
    * và đã được duyệt.
    */
-  private enforceApprovals(def: WorkflowDefinition, prev: WorkflowDefinition | null, via: WorkflowChangeVia): string[] {
-    if (via !== "agent" && via !== "mcp") return [];
+  private enforceApprovals(def: WorkflowDefinition, prev: WorkflowDefinition | null, via: WorkflowChangeVia, ctx: WorkspaceContext): string[] {
+    if (via !== "agent" && via !== "mcp" && !isAgentScoped(ctx)) return [];
     const prevApproved = new Map<string, string>();
     if (prev) {
       walkSteps(prev.steps ?? [], (s) => {
@@ -424,7 +541,8 @@ export class WorkflowService {
   private async uniqueSlug(ctx: WorkspaceContext, name: string, wanted?: string): Promise<string> {
     const base = slugify(wanted || name) || "quy-trinh";
     let slug = base;
-    for (let i = 2; await getWorkflowBySlug(this.db, ctx, slug); i++) slug = `${base}-${i}`.slice(0, 60);
+    const sys = systemContext(ctx.workspaceId); // trùng cả với quy trình người này không thấy
+    for (let i = 2; await getWorkflowBySlug(this.db, sys, slug); i++) slug = `${base}-${i}`.slice(0, 60);
     return slug;
   }
 
@@ -438,12 +556,13 @@ export class WorkflowService {
   async create(
     actor: WorkflowActor,
     input: unknown,
-    opts: { enabled?: boolean; slug?: string; note?: string } = {},
+    opts: { enabled?: boolean; slug?: string; note?: string; agentIds?: string[] } = {},
   ): Promise<{ row: WorkflowRow; warnings: ValidationIssue[] }> {
     const v = await this.validate(actor.ctx, input, { lenientRefs: opts.enabled === false });
     if (!v.ok) throw new WorkflowError(`Định nghĩa chưa hợp lệ:\n${formatIssues(v.errors)}`, 400, v.errors, v.warnings);
     const def = v.definition;
-    const stripped = this.enforceApprovals(def, null, actor.via);
+    const stripped = this.enforceApprovals(def, null, actor.via, actor.ctx);
+    const agentIds = await this.agentsForSave(actor, def, opts.agentIds);
     const enabled = opts.enabled ?? true;
     if (enabled) await this.assertEnabledQuota(actor.ctx);
     const slug = await this.uniqueSlug(actor.ctx, def.name, opts.slug);
@@ -452,6 +571,7 @@ export class WorkflowService {
       name: def.name,
       description: def.description ?? "",
       enabled,
+      agentIds,
       ownerUserId: actor.ctx.userId === actor.ctx.workspaceId ? null : actor.ctx.userId,
       definition: def as unknown as Record<string, unknown>,
       webhookTokenEncrypted: encryptSecret(randomBytes(24).toString("base64url")),
@@ -470,9 +590,9 @@ export class WorkflowService {
   async update(
     actor: WorkflowActor,
     id: string,
-    input: { definition?: unknown; ops?: WorkflowOp[]; note?: string; expectVersion?: number },
+    input: { definition?: unknown; ops?: WorkflowOp[]; note?: string; expectVersion?: number; agentIds?: string[] },
   ): Promise<{ row: WorkflowRow; warnings: ValidationIssue[]; diff: ReturnType<typeof diffDefinitions> }> {
-    const cur = await this.mustGet(actor.ctx, id);
+    const cur = await this.mustManage(actor.ctx, id);
     const prev = cur.definition as unknown as WorkflowDefinition;
     let next: unknown;
     if (input.definition !== undefined) next = input.definition;
@@ -486,9 +606,11 @@ export class WorkflowService {
     const v = await this.validate(actor.ctx, next, { lenientRefs: !cur.enabled });
     if (!v.ok) throw new WorkflowError(`Định nghĩa chưa hợp lệ:\n${formatIssues(v.errors)}`, 400, v.errors, v.warnings);
     const def = v.definition;
-    const stripped = this.enforceApprovals(def, prev, actor.via);
+    const stripped = this.enforceApprovals(def, prev, actor.via, actor.ctx);
+    const agentIds = input.agentIds ? await this.agentsForSave(actor, def, input.agentIds) : undefined;
+    const sameAgents = !agentIds || [...agentIds].sort().join() === [...cur.agentIds].sort().join();
     const diff = diffDefinitions(prev, def);
-    if (!diff.length && def.name === cur.name && (def.description ?? "") === cur.description && JSON.stringify(def) === JSON.stringify(prev)) {
+    if (sameAgents && !diff.length && def.name === cur.name && (def.description ?? "") === cur.description && JSON.stringify(def) === JSON.stringify(prev)) {
       return { row: cur, warnings: v.warnings, diff };
     }
     const row = await saveWorkflowVersion(this.db, actor.ctx, id, {
@@ -499,6 +621,10 @@ export class WorkflowService {
       changeVia: actor.via,
       ...(actor.agentId ? { changedByAgentId: actor.agentId } : {}),
       changeNote: input.note ?? "",
+      ...(agentIds ? { agentIds } : {}),
+      // Lần chạy mang quyền người đứng tên: người bị giới hạn sửa nội dung thì thành người đứng tên,
+      // để quy trình không chạy bằng quyền rộng hơn của người trước.
+      ...(isAgentScoped(actor.ctx) ? { ownerUserId: actor.ctx.userId } : {}),
       ...(input.expectVersion !== undefined ? { expectVersion: input.expectVersion } : {}),
     });
     if (!row) throw new WorkflowError("Quy trình vừa được người khác sửa (phiên bản đã đổi) — tải lại rồi sửa tiếp", 409);
@@ -509,13 +635,14 @@ export class WorkflowService {
   }
 
   async restore(actor: WorkflowActor, id: string, version: number) {
+    await this.mustManage(actor.ctx, id);
     const v = await getWorkflowVersion(this.db, actor.ctx, id, version);
     if (!v) throw new WorkflowError(`Không có phiên bản ${version}`, 404);
     return this.update({ ...actor, via: "restore" }, id, { definition: v.definition, note: `Hoàn về bản ${version}` });
   }
 
   async setEnabled(actor: WorkflowActor, id: string, enabled: boolean): Promise<WorkflowRow> {
-    const cur = await this.mustGet(actor.ctx, id);
+    const cur = await this.mustManage(actor.ctx, id);
     if (enabled && !cur.enabled) {
       // Bật lên = kiểm chặt: tên kênh / agent / tool… phải có thật
       const v = await this.validate(actor.ctx, cur.definition);
@@ -533,16 +660,19 @@ export class WorkflowService {
   }
 
   async setOwner(actor: WorkflowActor, id: string, ownerUserId: string): Promise<WorkflowRow> {
-    await this.mustGet(actor.ctx, id);
-    const role = await getActiveMemberRole(this.db, actor.ctx, ownerUserId);
-    if (!role || !hasRole(role, "operator")) throw new WorkflowError("Người sở hữu phải là operator trở lên trong workspace");
+    const cur = await this.mustGet(actor.ctx, id);
+    const owner = await loadMemberContext(this.db, actor.ctx.workspaceId, ownerUserId);
+    if (!owner || !hasRole(owner.role, "operator")) throw new WorkflowError("Người sở hữu phải là operator trở lên trong workspace");
+    if (isAgentScoped(owner) && !anyAgentInScope(owner, cur.agentIds)) {
+      throw new WorkflowError("Người này chỉ được giao một số agent, mà quy trình chưa thuộc agent nào trong số đó — gắn quy trình cho agent của họ trước");
+    }
     const row = await updateWorkflowMeta(this.db, actor.ctx, id, { ownerUserId });
     await recordAudit(this.db, actor.ctx, "workflow.owner", { id, ownerUserId });
     return row!;
   }
 
   async remove(actor: WorkflowActor, id: string): Promise<void> {
-    const cur = await this.mustGet(actor.ctx, id);
+    const cur = await this.mustManage(actor.ctx, id);
     this.running.forEach((ctrl, key) => {
       if (key.startsWith(`${id}:`)) ctrl.abort(new Error("Quy trình đã bị xóa"));
     });
@@ -551,7 +681,7 @@ export class WorkflowService {
   }
 
   async rotateWebhook(actor: WorkflowActor, id: string): Promise<WorkflowRow> {
-    await this.mustGet(actor.ctx, id);
+    await this.mustManage(actor.ctx, id);
     const row = await updateWorkflowMeta(this.db, actor.ctx, id, {
       webhookTokenEncrypted: encryptSecret(randomBytes(24).toString("base64url")),
       webhookSecretEncrypted: encryptSecret(randomBytes(32).toString("hex")),
@@ -597,16 +727,15 @@ export class WorkflowService {
     }
 
     // Người sở hữu: lần chạy mang quyền HIỆN TẠI của người này
-    const sysCtx = systemContext(row.workspaceId);
     let runCtx: WorkspaceContext;
     let ownerRole: WorkspaceRole;
     if (row.ownerUserId) {
-      const role = await getActiveMemberRole(this.db, sysCtx, row.ownerUserId);
-      if (!role || !hasRole(role, "operator")) {
+      const owner = await loadMemberContext(this.db, row.workspaceId, row.ownerUserId);
+      if (!owner || !hasRole(owner.role, "operator")) {
         throw new WorkflowError("Người sở hữu quy trình không còn trong workspace hoặc không còn quyền operator — đổi người sở hữu trên Dashboard", 409);
       }
-      runCtx = { workspaceId: row.workspaceId, userId: row.ownerUserId, role };
-      ownerRole = role;
+      runCtx = owner;
+      ownerRole = owner.role;
     } else {
       runCtx = { workspaceId: row.workspaceId, userId: row.workspaceId, role: "operator" };
       ownerRole = "operator";
@@ -779,13 +908,21 @@ export class WorkflowService {
     return resolve(join(this.rt.config.dataDir, row.workspaceId, "users", workflowUserKey(row.id)));
   }
 
-  private resolveFile(row: WorkflowRow, p: string): string {
+  private resolveFile(row: WorkflowRow, p: string, ctx: WorkspaceContext, write = false): string {
     const base = this.workflowDir(row);
     const wsDir = resolve(join(this.rt.config.dataDir, row.workspaceId));
+    const direct = resolve(p);
+    if (p.startsWith("/") && (direct === base || direct.startsWith(base + sep))) return direct;
     const abs = resolve(base, p.replace(/^\/+/, ""));
     if (abs !== base && !abs.startsWith(base + sep)) {
       // Cho phép đường dẫn tuyệt đối trong vùng dữ liệu của workspace (file agent vừa tạo…)
       const absIn = resolve(p);
+      if (isAgentScoped(ctx)) {
+        // Người bị giới hạn: ngoài thư mục quy trình chỉ ĐỌC được thư mục chung và thư viện agent của mình
+        const roots = [join(wsDir, "shared"), ...(ctx.agentIds ?? []).map((id) => agentLibraryDir(this.rt.config.dataDir, row.workspaceId, id))].map((x) => resolve(x));
+        if (!write && p.startsWith("/") && roots.some((r) => absIn === r || absIn.startsWith(r + sep))) return absIn;
+        throw new Error(`Đường dẫn "${p}" nằm ngoài phạm vi của quy trình`);
+      }
       if (p.startsWith("/") && (absIn === wsDir || absIn.startsWith(wsDir + sep))) return absIn;
       throw new Error(`Đường dẫn "${p}" nằm ngoài thư mục của quy trình`);
     }
@@ -910,16 +1047,20 @@ export class WorkflowService {
 
       send: async (x) => {
         await ensureDir;
-        const media = x.files.map((f) => this.resolveFile(row, f));
+        const media = x.files.map((f) => this.resolveFile(row, f, ctx));
         return this.sendToChat(ctx, x.channel, x.to, x.text, media, row);
       },
 
       tool: async (x) => {
         await ensureDir;
         if (x.tool.startsWith("workflow_")) throw new Error("Không gọi tool workflow_* từ trong quy trình — dùng bước subworkflow");
-        if (x.agent) {
-          const agent = await getAgentByKey(this.db, ctx, x.agent);
-          if (!agent) throw new Error(`Agent "${x.agent}" không tồn tại`);
+        if (isAgentScoped(ctx) && x.tool === "exec") throw new Error("Bước chạy lệnh máy chủ chỉ dành cho quy trình do quản trị viên đứng tên");
+        // Người bị giới hạn không ghi agent → chạy bằng tool của agent đầu tiên mà quy trình thuộc về
+        const agentRef = x.agent || (isAgentScoped(ctx) ? (await listAgents(this.db, ctx)).find((a) => row.agentIds.includes(a.id))?.key : undefined);
+        if (isAgentScoped(ctx) && !agentRef) throw new Error(AGENT_SCOPE_DENIED);
+        if (agentRef) {
+          const agent = await getAgentByKey(this.db, ctx, agentRef);
+          if (!agent || !agentInScope(ctx, agent.id)) throw new Error(`Agent "${agentRef}" không tồn tại hoặc ngoài phạm vi của người đứng tên quy trình`);
           const deps = await buildLoopDeps(rt, ctx, agent.provider, {
             ...agentOpts(agent),
             agentId: agent.id,
@@ -929,7 +1070,7 @@ export class WorkflowService {
             accessRole: ownerRole,
             autoApproveExec: x.approved,
           });
-          if (!deps.tools.has(x.tool)) throw new Error(`Agent "${x.agent}" không có (hoặc đã tắt) tool "${x.tool}"`);
+          if (!deps.tools.has(x.tool)) throw new Error(`Agent "${agentRef}" không có (hoặc đã tắt) tool "${x.tool}"`);
           const res = await deps.tools.execute(x.tool, x.args, { ...(deps as unknown as ToolContext), ctx, signal: x.signal, requestApproval: async () => x.approved });
           if (res.isError) throw new Error(res.result);
           return this.parseToolResult(res.result);
@@ -945,8 +1086,12 @@ export class WorkflowService {
         await ensureDir;
         if (!rt.mcp) throw new Error("MCP chưa bật trên máy chủ này");
         const h = rt.mcp.findTool(ctx.workspaceId, x.server, x.tool);
+        if (h && isAgentScoped(ctx)) {
+          const ok = (await this.mcpCatalog(ctx, row.agentIds)).some((s) => s.tools.some((t) => t.name === x.tool) && rt.mcp!.findTool(ctx.workspaceId, s.serverId, x.tool) === h);
+          if (!ok) throw new Error(`MCP "${x.server}" / tool "${x.tool}" chưa được cấp cho agent của quy trình này`);
+        }
         if (!h) {
-          const cat = rt.mcp.catalogFor(ctx.workspaceId);
+          const cat = await this.mcpCatalog(ctx, row.agentIds);
           const srv = cat.find((c) => c.serverName.toLowerCase() === x.server.toLowerCase() || c.serverId === x.server);
           throw new Error(
             srv
@@ -962,7 +1107,7 @@ export class WorkflowService {
       agent: async (x) => {
         await ensureDir;
         const agent = await getAgentByKey(this.db, ctx, x.agent);
-        if (!agent) throw new Error(`Agent "${x.agent}" không tồn tại`);
+        if (!agent || !agentInScope(ctx, agent.id)) throw new Error(`Agent "${x.agent}" không tồn tại hoặc ngoài phạm vi của người đứng tên quy trình`);
         const session = await createSession(this.db, ctx, {
           agentId: agent.id,
           title: `⚙️ ${row.name}`,
@@ -1067,7 +1212,7 @@ export class WorkflowService {
       file: async (x) => {
         await ensureDir;
         if (x.action === "list") {
-          const base = x.path ? this.resolveFile(row, x.path) : dir;
+          const base = x.path ? this.resolveFile(row, x.path, ctx) : dir;
           const out: Array<{ path: string; size: number; modifiedAt: string }> = [];
           const walk = async (d: string) => {
             for (const e of await readdir(d, { withFileTypes: true }).catch(() => [])) {
@@ -1083,7 +1228,7 @@ export class WorkflowService {
           await walk(base);
           return { files: out };
         }
-        const abs = this.resolveFile(row, x.path);
+        const abs = this.resolveFile(row, x.path, ctx, x.action !== "read");
         if (x.action === "read") {
           const st = await stat(abs).catch(() => null);
           if (!st) throw new Error(`Không có file "${x.path}"`);
@@ -1113,7 +1258,7 @@ export class WorkflowService {
       db: async (x) => {
         const allow = allowForRole(ownerRole) ?? "read";
         return getWsdbService(rt).query(
-          { ctx, allow, actor: { via: "workflow", workflowId: row.id, userId: ctx.userId } },
+          { ctx, allow, newTableAgentIds: row.agentIds, actor: { via: "workflow", workflowId: row.id, userId: ctx.userId } },
           { sql: x.sql, params: x.params, confirm: x.confirm, dryRun: x.dryRun },
         );
       },
@@ -1132,6 +1277,7 @@ export class WorkflowService {
                 expiresAt: x.expiresAt ? new Date(x.expiresAt) : null,
                 ...(x.note !== undefined ? { note: x.note } : {}),
                 workflowId: row.id,
+                agentIds: row.agentIds,
               });
               return { output: { saved: true, name: meta.name, version: meta.version, expiresAt: meta.expiresAt?.toISOString() ?? null } };
             }
@@ -1178,6 +1324,7 @@ export class WorkflowService {
       },
 
       shell: async (x) => {
+        if (isAgentScoped(ctx)) throw new Error("Bước chạy lệnh máy chủ chỉ dành cho quy trình do quản trị viên đứng tên");
         await ensureDir;
         const reg = createDefaultToolRegistry();
         const q = (v: string) => `'${v.replace(/'/g, `'\\''`)}'`;
@@ -1270,6 +1417,7 @@ export class WorkflowService {
       description: row.description,
       enabled: row.enabled,
       version: row.version,
+      agentIds: row.agentIds,
       triggers: (def.triggers ?? []).map((t) => (t.type === "schedule" ? `schedule ${scheduleOf(t)}` : t.type)),
       lastRunAt: row.lastRunAt?.toISOString() ?? null,
       lastRunStatus: row.lastRunStatus,

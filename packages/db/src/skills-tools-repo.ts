@@ -2,6 +2,7 @@ import { and, desc, eq, sql } from "drizzle-orm";
 import type { WorkspaceContext } from "@penai/shared";
 import type { Db } from "./client.js";
 import { withWorkspace } from "./context.js";
+import { canEditSomeAgents, ownsAllAgents } from "./agent-scope.js";
 import {
   skills,
   skillAgentGrants,
@@ -359,6 +360,11 @@ export async function agentCanManageSkill(
   agentId: string,
   skillId: string,
 ): Promise<boolean> {
+  // Người đang chat bị giới hạn theo agent: skill phải thuộc riêng các agent của họ
+  if (ctx.agentIds !== undefined) {
+    const s = (await withWorkspace(db, ctx, (tx) => tx.select({ v: skills.visibility }).from(skills).where(eq(skills.id, skillId)).limit(1)))[0];
+    if (!canEditSomeAgents(ctx) || s?.v !== "granted" || !ownsAllAgents(ctx, (await listSkillGrantMap(db, ctx)).get(skillId) ?? [])) return false;
+  }
   const rows = await withWorkspace(db, ctx, (tx) =>
     tx
       .select({ id: skillAgentGrants.id })

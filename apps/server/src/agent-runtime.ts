@@ -128,7 +128,7 @@ export interface RuntimeDeps {
  *   là veto; tool_allow thu hẹp (giao với allow của agent); tool_deny luôn thắng.
  * - Mọi lỗi DB → Map rỗng (fail-closed).
  */
-async function computeMcpAccess(
+export async function computeMcpAccess(
   rt: RuntimeDeps,
   ctx: WorkspaceContext,
   agentId?: string,

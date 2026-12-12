@@ -15,6 +15,7 @@ import { and, desc, eq, sql } from "drizzle-orm";
 import type { WorkspaceContext } from "@penai/shared";
 import type { Db } from "./client.js";
 import { withWorkspace } from "./context.js";
+import { AGENT_SCOPE_DENIED, anyAgentInScope, ownsAllAgents } from "./agent-scope.js";
 import { wsdbAudit, wsdbSnapshots } from "./schema.js";
 import { checkWsdbSql, kindRank, WsdbGuardError, type WsdbCheckResult, type WsdbStatementKind } from "./wsdb-guard.js";
 
@@ -58,6 +59,8 @@ export interface WsdbQueryInput {
   dryRun?: boolean;
   actor: WsdbActor;
   limits?: Partial<WsdbLimits>;
+  /** Người bị giới hạn theo agent tạo bảng mới: bảng thuộc các agent này (mặc định: mọi agent trong phạm vi). */
+  newTableAgentIds?: string[];
 }
 
 export interface WsdbStatementResult {
@@ -195,6 +198,102 @@ function pgMessage(err: unknown): string {
   return m;
 }
 
+// ---------------- bảng thuộc agent nào (0041) ----------------
+
+/** tên bảng → agent được gắn. Bảng không có trong danh sách = chung của workspace. */
+export async function wsdbTableAgents(db: Db, ctx: WorkspaceContext): Promise<Map<string, string[]>> {
+  const r = await withWorkspace(db, ctx, (tx) => tx.execute(sql`SELECT table_name, agent_ids::text[] AS agent_ids FROM wsdb_table_agents`));
+  return new Map((r.rows as Array<{ table_name: string; agent_ids: string[] }>).map((x) => [x.table_name, x.agent_ids ?? []]));
+}
+
+const uuidArray = (ids: readonly string[]) =>
+  ids.length ? sql`ARRAY[${sql.join(ids.map((id) => sql`${id}::uuid`), sql`, `)}]::uuid[]` : sql`'{}'::uuid[]`;
+
+/** Gắn bảng cho agent (mảng rỗng = chung của workspace). keepExisting: không đè dòng đã có. */
+export async function setWsdbTableAgents(db: Db, ctx: WorkspaceContext, table: string, agentIds: string[], keepExisting = false): Promise<void> {
+  const ids = [...new Set(agentIds)];
+  await withWorkspace(db, ctx, (tx) =>
+    tx.execute(
+      ids.length
+        ? sql`INSERT INTO wsdb_table_agents (workspace_id, table_name, agent_ids) VALUES (${ctx.workspaceId}, ${table}, ${uuidArray(ids)})
+              ON CONFLICT (workspace_id, table_name) DO ${keepExisting ? sql`NOTHING` : sql`UPDATE SET agent_ids = EXCLUDED.agent_ids, updated_at = now()`}`
+        : sql`DELETE FROM wsdb_table_agents WHERE table_name = ${table}`,
+    ),
+  );
+}
+
+interface WsdbDenied {
+  read: Set<string>;
+  write: Set<string>;
+}
+
+/**
+ * Bảng (kèm index, sequence của bảng) mà người bị giới hạn theo agent KHÔNG được đọc / ghi.
+ * null = không giới hạn. Tên so ở dạng chữ thường như bộ kiểm câu lệnh.
+ */
+async function wsdbDenied(db: Db, ctx: WorkspaceContext): Promise<WsdbDenied | null> {
+  if (ctx.agentIds === undefined) return null;
+  const schema = await wsdbEnsure(db, ctx.workspaceId);
+  const rel = await db.execute(sql`
+    SELECT c.relname AS name, COALESCE(t.relname, o.relname, c.relname) AS owner
+    FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+    LEFT JOIN pg_index i ON i.indexrelid = c.oid
+    LEFT JOIN pg_class t ON t.oid = i.indrelid
+    LEFT JOIN pg_depend d ON c.relkind = 'S' AND d.classid = 'pg_class'::regclass AND d.objid = c.oid
+      AND d.refclassid = 'pg_class'::regclass AND d.deptype IN ('a', 'i')
+    LEFT JOIN pg_class o ON o.oid = d.refobjid
+    WHERE n.nspname = ${schema}`);
+  const agents = await wsdbTableAgents(db, ctx);
+  const out: WsdbDenied = { read: new Set(), write: new Set() };
+  for (const r of rel.rows as Array<{ name: string; owner: string }>) {
+    const ids = agents.get(r.owner) ?? [];
+    if (!anyAgentInScope(ctx, ids)) out.read.add(r.name.toLowerCase());
+    if (!ownsAllAgents(ctx, ids)) out.write.add(r.name.toLowerCase());
+  }
+  return out;
+}
+
+const outOfScope = (table: string, write: boolean) =>
+  new WsdbError(write ? `Bảng "${table}" ngoài các agent bạn được giao hoặc dùng chung với agent khác — không sửa được` : `Bảng "${table}": ${AGENT_SCOPE_DENIED}`, 403);
+
+/** Kiểm một bảng theo phạm vi agent của người gọi. */
+export async function assertWsdbTable(db: Db, ctx: WorkspaceContext, table: string, write: boolean): Promise<void> {
+  const denied = await wsdbDenied(db, ctx);
+  if (denied && (write ? denied.write : denied.read).has(table.toLowerCase())) throw outOfScope(table, write);
+}
+
+/** Kiểm từng câu lệnh theo phạm vi agent của người gọi (không giới hạn → bỏ qua). */
+export async function assertWsdbStatements(db: Db, ctx: WorkspaceContext, check: WsdbCheckResult): Promise<void> {
+  const denied = await wsdbDenied(db, ctx);
+  if (!denied) return;
+  for (const st of check.statements) {
+    if (st.catalog) throw new WsdbError("Không đọc được information_schema với tài khoản giới hạn theo agent — xem cấu trúc bằng db_schema", 403);
+    if (st.sequenceFuncs) throw new WsdbError("Không gọi nextval / setval / currval với tài khoản giới hạn theo agent — dùng cột tự tăng", 403);
+    if (st.cascade) throw new WsdbError("CASCADE có thể đụng bảng của agent khác — bỏ CASCADE, hoặc nhờ quản trị viên", 403);
+    if (st.creates.length && !ctx.agentIds?.length) throw new WsdbError(AGENT_SCOPE_DENIED, 403);
+    for (const t of [...st.reads, ...st.ctes]) if (denied.read.has(t)) throw outOfScope(t, false);
+    for (const t of st.writes) if (denied.write.has(t)) throw outOfScope(t, true);
+  }
+}
+
+/** Giữ bảng "thuộc agent nào" khớp với lệnh tạo / xóa / đổi tên vừa chạy. */
+async function syncTableAgents(db: Db, ctx: WorkspaceContext, check: WsdbCheckResult, newTableAgentIds?: string[]): Promise<void> {
+  for (const st of check.statements) {
+    for (const t of st.drops) await setWsdbTableAgents(db, ctx, t, []);
+    if (st.rename?.from && st.rename.to) {
+      const { from, to } = st.rename;
+      await withWorkspace(db, ctx, async (tx) => {
+        await tx.execute(sql`DELETE FROM wsdb_table_agents WHERE table_name = ${to}`);
+        await tx.execute(sql`UPDATE wsdb_table_agents SET table_name = ${to}, updated_at = now() WHERE table_name = ${from}`);
+      });
+    }
+    if (ctx.agentIds !== undefined) {
+      const wanted = (newTableAgentIds ?? []).filter((id) => ctx.agentIds!.includes(id));
+      for (const t of st.creates) await setWsdbTableAgents(db, ctx, t, wanted.length ? wanted : ctx.agentIds, true);
+    }
+  }
+}
+
 const normParam = (v: unknown): unknown => {
   if (v === undefined) return null;
   if (v instanceof Date) return v.toISOString();
@@ -224,6 +323,7 @@ export async function wsdbQuery(db: Db, ctx: WorkspaceContext, input: WsdbQueryI
       403,
     );
   }
+  await assertWsdbStatements(db, ctx, check);
   if (check.destructive && !input.confirm) {
     const which = check.statements.filter((s) => s.destructive).map((s) => s.sql.slice(0, 120));
     throw new WsdbError(
@@ -284,6 +384,7 @@ export async function wsdbQuery(db: Db, ctx: WorkspaceContext, input: WsdbQueryI
     }
   }
   if (error) throw new WsdbError(error, 400);
+  if (check.kind === "ddl" && !input.dryRun) await syncTableAgents(db, ctx, check, input.newTableAgentIds);
   const last = results[results.length - 1]!;
   return {
     rows: last.rows,
@@ -348,6 +449,10 @@ export interface WsdbTable {
   primaryKey: string[];
   constraints: Array<{ name: string; type: string; definition: string }>;
   indexes: Array<{ name: string; definition: string }>;
+  /** Agent được gắn (rỗng = chung của workspace). */
+  agentIds: string[];
+  /** Người đang gọi được ghi / đổi cấu trúc bảng này (xét theo agent). */
+  canWrite: boolean;
 }
 export interface WsdbSchemaInfo {
   schema: string;
@@ -388,7 +493,9 @@ export async function wsdbSchema(db: Db, ctx: WorkspaceContext, limits?: Partial
     WHERE n.nspname = ${schema}
       AND NOT EXISTS (SELECT 1 FROM pg_constraint con WHERE con.conindid = i.indexrelid)`);
   type R = Record<string, unknown>;
-  const tables: WsdbTable[] = (rel.rows as R[]).map((r) => {
+  const owners = await wsdbTableAgents(db, ctx);
+  const visible = (rel.rows as R[]).filter((r) => anyAgentInScope(ctx, owners.get(String(r.name)) ?? []));
+  const tables: WsdbTable[] = visible.map((r) => {
     const oid = String(r.oid);
     const myCons = (cons.rows as R[]).filter((c) => String(c.oid) === oid);
     const pk = myCons.find((c) => c.type === "p");
@@ -415,6 +522,8 @@ export async function wsdbSchema(db: Db, ctx: WorkspaceContext, limits?: Partial
       primaryKey: pkCols,
       constraints: myCons.filter((c) => c.type !== "p").map((c) => ({ name: String(c.name), type: String(c.type), definition: String(c.def) })),
       indexes: (idx.rows as R[]).filter((i) => String(i.oid) === oid).map((i) => ({ name: String(i.name), definition: String(i.def) })),
+      agentIds: owners.get(String(r.name)) ?? [],
+      canWrite: ownsAllAgents(ctx, owners.get(String(r.name)) ?? []),
     };
   });
   // reltuples = -1 khi chưa ANALYZE → đếm thật với bảng nhỏ
@@ -524,13 +633,18 @@ export async function wsdbTakeSnapshot(
 }
 
 export async function wsdbListSnapshots(db: Db, ctx: WorkspaceContext) {
-  return withWorkspace(db, ctx, (tx) =>
+  const rows = await withWorkspace(db, ctx, (tx) =>
     tx
       .select({ id: wsdbSnapshots.id, takenAt: wsdbSnapshots.takenAt, manual: wsdbSnapshots.manual, tables: wsdbSnapshots.tables, sizeBytes: wsdbSnapshots.sizeBytes })
       .from(wsdbSnapshots)
       .orderBy(desc(wsdbSnapshots.takenAt))
       .limit(50),
   );
+  if (ctx.agentIds === undefined) return rows;
+  const owners = await wsdbTableAgents(db, ctx);
+  return rows
+    .map((r) => ({ ...r, tables: (r.tables as Array<{ name: string }>).filter((t) => anyAgentInScope(ctx, owners.get(t.name) ?? [])) }))
+    .filter((r) => r.tables.length);
 }
 
 export async function wsdbLastSnapshotAt(db: Db, ctx: WorkspaceContext): Promise<Date | null> {
@@ -542,6 +656,8 @@ export async function wsdbLastSnapshotAt(db: Db, ctx: WorkspaceContext): Promise
 
 /** Khôi phục MỘT bảng về đúng bản chụp (tạo lại nếu đã xóa; thay toàn bộ dữ liệu hiện có). */
 export async function wsdbRestoreTable(db: Db, ctx: WorkspaceContext, snapshotId: string, table: string, actor: WsdbActor): Promise<{ rows: number; recreated: boolean }> {
+  // Xét theo bảng gắn agent (không theo bảng đang có): bảng đã xóa chỉ quản trị viên khôi phục được
+  if (!ownsAllAgents(ctx, (await wsdbTableAgents(db, ctx)).get(table) ?? [])) throw outOfScope(table, true);
   const snap = await withWorkspace(db, ctx, (tx) => tx.select().from(wsdbSnapshots).where(and(eq(wsdbSnapshots.id, snapshotId))).limit(1));
   if (!snap[0]) throw new WsdbError("Không có bản chụp này", 404);
   const payload = JSON.parse(gunzipSync(snap[0].data).toString("utf8")) as SnapshotPayload;
@@ -610,6 +726,7 @@ export async function wsdbInsertRows(
   const info = await wsdbSchema(db, ctx, lim);
   const t = info.tables.find((x) => x.name === input.table && x.kind === "table");
   if (!t) throw new WsdbError(`Không có bảng "${input.table}"`, 404);
+  if (!t.canWrite) throw outOfScope(t.name, true);
   const known = new Set(t.columns.map((c) => c.name));
   const bad = input.columns.filter((c) => !known.has(c));
   if (bad.length) throw new WsdbError(`Bảng ${t.name} không có cột: ${bad.join(", ")} (có: ${[...known].join(", ")})`);

@@ -31,6 +31,18 @@ export interface WsdbStatement {
   reads: string[];
   /** Bảng/view được ghi hoặc đổi cấu trúc. */
   writes: string[];
+  /** Tên đặt cho WITH … AS — trùng tên bảng thật thì không chắc câu lệnh đọc cái nào. */
+  ctes: string[];
+  /** Bảng/view/sequence tạo mới. */
+  creates: string[];
+  drops: string[];
+  rename: { from: string; to: string } | null;
+  /** Đọc information_schema (thấy cấu trúc mọi bảng). */
+  catalog: boolean;
+  /** Có CASCADE — kéo theo bảng khác. */
+  cascade: boolean;
+  /** Gọi nextval / setval / currval (tên sequence nằm trong chuỗi, không kiểm được). */
+  sequenceFuncs: boolean;
 }
 
 export interface WsdbCheckResult {
@@ -205,6 +217,9 @@ interface WalkState {
   writes: Set<string>;
   hasDmlCte: boolean;
   ctes: Set<string>;
+  catalog?: boolean;
+  cascade?: boolean;
+  sequenceFuncs?: boolean;
 }
 
 function checkSchemaRef(schemaname: string, what: string, st: WalkState) {
@@ -212,7 +227,10 @@ function checkSchemaRef(schemaname: string, what: string, st: WalkState) {
   const s = schemaname.toLowerCase();
   if (s === st.schema) return;
   if (OK_SCHEMAS.has(s) && what !== "bảng") return;
-  if (s === "information_schema" && what === "bảng") return;
+  if (s === "information_schema" && what === "bảng") {
+    st.catalog = true;
+    return;
+  }
   throw new WsdbGuardError(`Không dùng được schema "${schemaname}" — CSDL của workspace chỉ có bảng của chính nó (bỏ tên schema đi).`);
 }
 
@@ -245,6 +263,7 @@ function walk(node: unknown, st: WalkState, writeTarget = false): void {
       const parts = namesOf(val.funcname).map((x) => x.toLowerCase());
       const fn = parts[parts.length - 1] ?? "";
       if (parts.length > 1) checkSchemaRef(parts[0]!, "hàm", st);
+      if (["nextval", "setval", "currval"].includes(fn)) st.sequenceFuncs = true;
       if (DENY_FUNCS.has(fn) || (fn.startsWith("pg_") && !ALLOW_PG_FUNCS.has(fn))) {
         throw new WsdbGuardError(`Không được gọi hàm ${fn}() trong CSDL của workspace.`);
       }
@@ -256,6 +275,8 @@ function walk(node: unknown, st: WalkState, writeTarget = false): void {
       st.hasDmlCte = true;
     } else if (key === "CommonTableExpr" && isObj(val) && typeof val.ctename === "string") {
       st.ctes.add(val.ctename.toLowerCase());
+    } else if (key === "behavior" && val === "DROP_CASCADE") {
+      st.cascade = true;
     }
     walk(val, st, false);
   }
@@ -297,6 +318,13 @@ export async function checkWsdbSql(sqlText: string, schema: string): Promise<Wsd
     const st: WalkState = { schema: schema.toLowerCase(), reads: new Set(), writes: new Set(), hasDmlCte: false, ctes: new Set<string>() };
     let destructive = false;
     let plainSelect = false;
+    const creates: string[] = [];
+    const drops: string[] = [];
+    let rename: { from: string; to: string } | null = null;
+    const create = (rel: unknown) => {
+      const t = tableName(rel);
+      if (t) creates.push(t);
+    };
     const target = (rel: unknown) => {
       const t = tableName(rel);
       if (t) st.writes.add(t);
@@ -307,6 +335,7 @@ export async function checkWsdbSql(sqlText: string, schema: string): Promise<Wsd
         if (body.intoClause) {
           kind = "ddl";
           target((body.intoClause as Node).rel);
+          create((body.intoClause as Node).rel);
         }
         walk(body, st);
         if (st.hasDmlCte) kind = kind === "ddl" ? "ddl" : "write";
@@ -321,6 +350,10 @@ export async function checkWsdbSql(sqlText: string, schema: string): Promise<Wsd
         if (analyze && inner.kind !== "read") kind = inner.kind;
         destructive = analyze && inner.destructive;
         inner.reads.forEach((x) => st.reads.add(x));
+        st.catalog = inner.state.catalog;
+        st.sequenceFuncs = inner.state.sequenceFuncs;
+        inner.state.ctes.forEach((x) => st.ctes.add(x));
+        inner.state.writes.forEach((x) => st.writes.add(x));
         break;
       }
       case "InsertStmt":
@@ -342,6 +375,7 @@ export async function checkWsdbSql(sqlText: string, schema: string): Promise<Wsd
       case "AlterSeqStmt":
       case "CreateSeqStmt":
         target(body.relation ?? body.sequence);
+        if (node === "CreateStmt" || node === "CreateSeqStmt") create(body.relation ?? body.sequence);
         if (node === "CreateStmt" && Array.isArray(body.inhRelations) && body.inhRelations.length) {
           throw new WsdbGuardError("Không dùng INHERITS — tạo bảng độc lập.");
         }
@@ -349,10 +383,12 @@ export async function checkWsdbSql(sqlText: string, schema: string): Promise<Wsd
         break;
       case "CreateTableAsStmt":
         target((body.into as Node | undefined)?.rel);
+        create((body.into as Node | undefined)?.rel);
         walk(body, st);
         break;
       case "ViewStmt":
         target(body.view);
+        create(body.view);
         walk(body, st);
         break;
       case "RefreshMatViewStmt":
@@ -378,6 +414,9 @@ export async function checkWsdbSql(sqlText: string, schema: string): Promise<Wsd
         const rt = String(body.renameType ?? "");
         if (!ALLOWED_RENAME.has(rt)) throw new WsdbGuardError(`Đổi tên ${rt.replace("OBJECT_", "")} không dùng được.`);
         target(body.relation);
+        if (rt !== "OBJECT_COLUMN" && rt !== "OBJECT_TABCONSTRAINT") {
+          rename = { from: tableName(body.relation), to: String(body.newname ?? "").toLowerCase() };
+        }
         walk(body, st);
         break;
       }
@@ -395,12 +434,17 @@ export async function checkWsdbSql(sqlText: string, schema: string): Promise<Wsd
           const names = isObj(o) && isObj(o.List) ? namesOf((o.List as Node).items) : [];
           if (names.length > 1) checkSchemaRef(names[0]!, "bảng", st);
           const n = names[names.length - 1];
-          if (n) st.writes.add(n.toLowerCase());
+          if (n) {
+            st.writes.add(n.toLowerCase());
+            drops.push(n.toLowerCase());
+          }
         }
+        if (body.behavior === "DROP_CASCADE") st.cascade = true;
         break;
       }
       case "TruncateStmt":
         destructive = true;
+        if (body.behavior === "DROP_CASCADE") st.cascade = true;
         for (const r of (body.relations as unknown[]) ?? []) {
           walk(r, st);
           target(isObj(r) ? r.RangeVar : null);
@@ -408,7 +452,14 @@ export async function checkWsdbSql(sqlText: string, schema: string): Promise<Wsd
         break;
     }
     // Lệnh ghi/ddl: đọc lại cả cây một lượt để chắc không sót hàm/bảng bị chặn
-    if (node !== "ExplainStmt") walk(body, { ...st, reads: new Set(), writes: new Set(), hasDmlCte: false, ctes: new Set<string>() });
+    if (node !== "ExplainStmt") {
+      const all: WalkState = { ...st, reads: new Set(), writes: new Set(), hasDmlCte: false, ctes: new Set<string>() };
+      walk(body, all);
+      if (all.catalog) st.catalog = true;
+      if (all.cascade) st.cascade = true;
+      if (all.sequenceFuncs) st.sequenceFuncs = true;
+    }
+    const ctes = [...st.ctes];
     for (const w of st.writes) st.reads.delete(w);
     for (const c of st.ctes) st.reads.delete(c);
     out.push({
@@ -419,6 +470,13 @@ export async function checkWsdbSql(sqlText: string, schema: string): Promise<Wsd
       plainSelect,
       reads: [...st.reads],
       writes: [...st.writes],
+      ctes,
+      creates,
+      drops,
+      rename,
+      catalog: st.catalog === true,
+      cascade: st.cascade === true,
+      sequenceFuncs: st.sequenceFuncs === true,
     });
   }
   const top = out.reduce<WsdbStatementKind>((m, x) => (RANK[x.kind] > RANK[m] ? x.kind : m), "read");
@@ -433,8 +491,10 @@ function walkObjectNames(obj: unknown, base: number, st: WalkState) {
 }
 
 /** Kiểm lệnh bên trong EXPLAIN. */
-async function checkInner(q: Node | undefined, schema: string): Promise<{ kind: WsdbStatementKind; destructive: boolean; reads: string[] }> {
-  if (!q) return { kind: "read", destructive: false, reads: [] };
+async function checkInner(q: Node | undefined, schema: string): Promise<{ kind: WsdbStatementKind; destructive: boolean; reads: string[]; state: WalkState }> {
+  if (!q) {
+    return { kind: "read", destructive: false, reads: [], state: { schema, reads: new Set(), writes: new Set(), hasDmlCte: false, ctes: new Set() } };
+  }
   const node = Object.keys(q)[0] ?? "";
   if (!["SelectStmt", "InsertStmt", "UpdateStmt", "DeleteStmt", "MergeStmt"].includes(node)) {
     throw new WsdbGuardError("EXPLAIN chỉ dùng với SELECT / INSERT / UPDATE / DELETE / MERGE");
@@ -444,7 +504,8 @@ async function checkInner(q: Node | undefined, schema: string): Promise<{ kind: 
   const body = (q[node] ?? {}) as Node;
   const kind: WsdbStatementKind = node === "SelectStmt" && !st.hasDmlCte ? "read" : "write";
   const destructive = (node === "UpdateStmt" || node === "DeleteStmt") && !body.whereClause;
-  return { kind, destructive, reads: [...st.reads] };
+  if (node !== "SelectStmt" && tableName(body.relation)) st.writes.add(tableName(body.relation));
+  return { kind, destructive, reads: [...st.reads], state: st };
 }
 
 /** Bảng được nhắc tới trong một câu SQL (để hiện "Dùng bởi"); lỗi cú pháp → rỗng. */

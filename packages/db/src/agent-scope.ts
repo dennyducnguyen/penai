@@ -38,6 +38,13 @@ export function agentScopeSql(ctx: WorkspaceContext, col: SQL): SQL {
   return sql`${col} IN (${sql.join(ctx.agentIds.map((id) => sql`${id}::uuid`), sql`, `)})`;
 }
 
+/** Điều kiện SQL "mảng agent có ít nhất một agent trong phạm vi". */
+export function agentOverlapSql(ctx: WorkspaceContext, col: SQL): SQL {
+  if (ctx.agentIds === undefined) return sql`TRUE`;
+  if (!ctx.agentIds.length) return sql`FALSE`;
+  return sql`${col} && ARRAY[${sql.join(ctx.agentIds.map((id) => sql`${id}::uuid`), sql`, `)}]::uuid[]`;
+}
+
 /** Được sửa cấu hình / skill / lịch hẹn / trí nhớ của agent này. */
 export function canEditAgent(ctx: WorkspaceContext, agentId: string | null | undefined): boolean {
   if (hasRole(ctx.role, "ws_admin")) return true;

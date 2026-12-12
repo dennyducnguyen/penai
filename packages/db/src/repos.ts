@@ -135,9 +135,16 @@ export async function deleteAgent(
   ctx: WorkspaceContext,
   id: string,
 ): Promise<boolean> {
-  const rows = await withWorkspace(db, ctx, (tx) =>
-    tx.delete(agents).where(eq(agents.id, id)).returning({ id: agents.id }),
-  );
+  const rows = await withWorkspace(db, ctx, async (tx) => {
+    const r = await tx.delete(agents).where(eq(agents.id, id)).returning({ id: agents.id });
+    if (r.length) {
+      // Gỡ agent khỏi "Thuộc agent" của quy trình / khóa bí mật / bảng dữ liệu
+      await tx.execute(sql`UPDATE workflows SET agent_ids = array_remove(agent_ids, ${id}::uuid) WHERE ${id}::uuid = ANY(agent_ids)`);
+      await tx.execute(sql`UPDATE workspace_secrets SET agent_ids = array_remove(agent_ids, ${id}::uuid) WHERE ${id}::uuid = ANY(agent_ids)`);
+      await tx.execute(sql`UPDATE wsdb_table_agents SET agent_ids = array_remove(agent_ids, ${id}::uuid) WHERE ${id}::uuid = ANY(agent_ids)`);
+    }
+    return r;
+  });
   return rows.length > 0;
 }
 
