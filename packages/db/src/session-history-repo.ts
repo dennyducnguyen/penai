@@ -15,6 +15,8 @@ import { withWorkspace } from "./context.js";
 
 export interface SessionHistoryFilter {
   agentId?: string;
+  /** Chỉ phiên của các kênh này. */
+  channelIds?: string[];
   /** Tin nhắn từ thời điểm này (bao gồm). */
   from?: Date;
   /** Tin nhắn trước thời điểm này (không bao gồm). */
@@ -35,6 +37,7 @@ export interface SessionHistoryRow {
   firstMessageAt: Date | null;
   lastMessageAt: Date | null;
   /** Kênh chat của phiên (telegram, zalo…) — null = Dashboard / API / cron. */
+  channelId: string | null;
   channelKind: string | null;
   channelName: string | null;
   chatKey: string | null;
@@ -69,6 +72,13 @@ export async function querySessionHistory(
   const timed = Boolean(f.from || f.to);
   const conds: SQL[] = [];
   if (f.agentId) conds.push(sql`s.agent_id = ${f.agentId}::uuid`);
+  if (f.channelIds) {
+    conds.push(
+      f.channelIds.length
+        ? sql`s.channel_id IN (${sql.join(f.channelIds.map((id) => sql`${id}::uuid`), sql`, `)})`
+        : sql`FALSE`,
+    );
+  }
   if (ctx.role === "member") conds.push(sql`s.owner_user_id = ${ctx.userId}::uuid`);
   if (ctx.agentIds !== undefined) conds.push(agentScopeSql(ctx, sql`s.agent_id`));
   if (timed) {
@@ -84,19 +94,14 @@ export async function querySessionHistory(
     const res = await tx.execute(sql`
       SELECT s.id, s.agent_id, s.title, s.owner_user_id, s.created_at, s.updated_at,
              st.message_count, st.first_at, st.last_at,
-             ch.kind AS channel_kind, ch.name AS channel_name, ch.chat_key
+             ch.kind AS channel_kind, ch.name AS channel_name, s.channel_id, s.chat_key
       FROM sessions s
       JOIN LATERAL (
         SELECT count(*)::int AS message_count, min(m.created_at) AS first_at, max(m.created_at) AS last_at
         FROM messages m
         WHERE m.session_id = s.id AND ${rangeOn(sql`m.created_at`, f)}
       ) st ON TRUE
-      LEFT JOIN LATERAL (
-        SELECT c.kind, c.name, cs.chat_key
-        FROM channel_sessions cs JOIN channels c ON c.id = cs.channel_id
-        WHERE cs.session_id = s.id
-        LIMIT 1
-      ) ch ON TRUE
+      LEFT JOIN channels ch ON ch.id = s.channel_id
       WHERE ${where}
       ORDER BY coalesce(st.last_at, s.updated_at) DESC, s.id
       LIMIT ${f.limit} OFFSET ${f.offset}
@@ -111,6 +116,7 @@ export async function querySessionHistory(
       messageCount: Number(r.message_count ?? 0),
       firstMessageAt: asDate(r.first_at),
       lastMessageAt: asDate(r.last_at),
+      channelId: (r.channel_id as string | null) ?? null,
       channelKind: (r.channel_kind as string | null) ?? null,
       channelName: (r.channel_name as string | null) ?? null,
       chatKey: (r.chat_key as string | null) ?? null,

@@ -23,6 +23,7 @@ import { MetaPageChannel, inboxPlatformLabel, isInboxChannel, isInboxChannelKind
 import type { McpServer } from "@penai/mcp";
 import { channelHandlers } from "./channels-runtime.js";
 import { fullInboxChannelIds, ImageInputError, isPlatformRejected, prepareOutboundImages, readInboxConfig, sendInbox } from "./inbox.js";
+import { addHistoryMcpTools } from "./mcp-history-tools.js";
 import type { McpPrincipal } from "./mcp-server.js";
 
 export const CHANNEL_SCOPES = ["channels:read", "channels:send", "channels:messages", "pages:publish", "pages:comments", "pages:insights"] as const;
@@ -58,7 +59,7 @@ const SOURCE_LABEL: Record<string, string> = {
 /** Lần gửi gần nhất theo kênh — gửi tuần tự, cách nhau ≥ 1 giây. */
 const lastSend = new Map<string, number>();
 
-export function addChannelMcpTools(server: McpServer, p: McpPrincipal, deps: { db: Db; dataDir: string }): void {
+export function addChannelMcpTools(server: McpServer, p: McpPrincipal, deps: { db: Db; dataDir: string; timezone: string }): void {
   const { db } = deps;
   const internal = !!p.internal;
   const sendSource = internal ? "agent" : "mcp";
@@ -306,6 +307,8 @@ export function addChannelMcpTools(server: McpServer, p: McpPrincipal, deps: { d
       return ok({ success: true, channel_id: ch.id, to: a.to, message_ids: out.msgIds });
     },
   );
+
+  addHistoryMcpTools(server, p, { db, timezone: deps.timezone, readableChannels: async () => (await channels()).filter(readable) });
 
   // ----- Trang: bài viết -----
 

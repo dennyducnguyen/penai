@@ -2,8 +2,8 @@
  * Đọc lịch sử chat theo agent + khoảng thời gian (06/12/2026) — để rút đoạn chat,
  * lấy kiến thức cập nhật skill / prompt.
  *
- *   GET /v1/sessions?agent=&from=&to=&limit=&offset=   danh sách phiên + số tin (chia trang)
- *   GET /v1/sessions/export?agent=&from=&to=&limit=&offset=&format=json|md&tools=0|1
+ *   GET /v1/sessions?agent=&channel=&from=&to=&limit=&offset=   danh sách phiên + số tin (chia trang)
+ *   GET /v1/sessions/export?agent=&channel=&from=&to=&limit=&offset=&format=json|md&tools=0|1
  *                                                      nội dung chat của nhiều phiên một lần
  *
  * Mọi tham số đều tùy chọn (bỏ trống = lấy hết). Ngày dạng YYYY-MM-DD hiểu theo múi giờ
@@ -17,6 +17,7 @@ import {
   getAgentById,
   getAgentByKey,
   listAgents,
+  listChannels,
   loadHistoryMessages,
   querySessionHistory,
   recordAudit,
@@ -34,11 +35,11 @@ const TOOL_RESULT_MAX = 2000;
 export const SESSION_LIST_LIMIT = { default: 50, max: 500 };
 export const SESSION_EXPORT_LIMIT = { default: 20, max: 100 };
 
-class BadRequest extends Error {}
+export class BadRequest extends Error {}
 
 /** Có tham số lọc nào không — không có thì GET /v1/sessions giữ hành vi cũ (trả hết, không đếm). */
 export function hasHistoryQuery(q: Record<string, unknown>): boolean {
-  return ["agent", "from", "to", "limit", "offset"].some((k) => q[k] !== undefined && q[k] !== "");
+  return ["agent", "channel", "from", "to", "limit", "offset"].some((k) => q[k] !== undefined && q[k] !== "");
 }
 
 function nextDateKey(key: string): string {
@@ -65,7 +66,7 @@ export function parseBound(v: unknown, kind: "from" | "to", timezone: string): D
   return t;
 }
 
-function parseInt0(v: unknown, def: number, max: number, name: string): number {
+export function parseInt0(v: unknown, def: number, max: number, name: string): number {
   if (v === undefined || v === "") return def;
   const n = Number(v);
   if (!Number.isInteger(n) || n < 0) throw new BadRequest(`${name} phải là số nguyên ≥ 0`);
@@ -74,22 +75,61 @@ function parseInt0(v: unknown, def: number, max: number, name: string): number {
 
 interface ParsedQuery {
   agentId?: string;
+  channelIds?: string[];
   from?: Date;
   to?: Date;
   limit: number;
   offset: number;
 }
 
-async function parseQuery(
+/** from / to trong query; from phải trước to. */
+export function parseRange(q: Record<string, unknown>, timezone: string): { from?: Date; to?: Date } {
+  const from = parseBound(q.from, "from", timezone);
+  const to = parseBound(q.to, "to", timezone);
+  if (from && to && from >= to) throw new BadRequest("from phải trước to");
+  return { ...(from ? { from } : {}), ...(to ? { to } : {}) };
+}
+
+/**
+ * `channel`: id, tên kênh, "loại:tên" hoặc loại kênh (vd facebook = mọi Fanpage); nhiều giá trị cách nhau
+ * dấu phẩy. Trống → null (không lọc). Chỉ thấy kênh trong phạm vi agent của người gọi.
+ */
+export async function resolveChannels(
+  db: Db,
+  ctx: WorkspaceContext,
+  v: unknown,
+): Promise<{ ids: string[] } | { notFound: string } | null> {
+  const raw = Array.isArray(v) ? v.join(",") : String(v ?? "");
+  const all = raw.trim() ? await listChannels(db, ctx) : [];
+  const match = (name: string) => {
+    const k = name.trim().toLowerCase();
+    const exact = all.filter((c) => c.id === k || c.name.toLowerCase() === k || `${c.kind}:${c.name}`.toLowerCase() === k);
+    return exact.length ? exact : all.filter((c) => c.kind === k);
+  };
+  if (!raw.trim()) return null;
+  const whole = match(raw); // tên kênh có thể chứa dấu phẩy
+  if (whole.length) return { ids: whole.map((c) => c.id) };
+  const ids = new Set<string>();
+  for (const part of raw.split(",").filter((x) => x.trim())) {
+    const hit = match(part);
+    if (!hit.length) {
+      return { notFound: `Kênh "${part.trim()}" không có. Kênh đang có: ${all.map((c) => `${c.kind}:${c.name}`).join(", ") || "(trống)"}` };
+    }
+    for (const c of hit) ids.add(c.id);
+  }
+  return { ids: [...ids] };
+}
+
+export async function parseQuery(
   db: Db,
   ctx: WorkspaceContext,
   q: Record<string, unknown>,
   timezone: string,
   limits: { default: number; max: number },
 ): Promise<ParsedQuery | { notFound: string }> {
-  const from = parseBound(q.from, "from", timezone);
-  const to = parseBound(q.to, "to", timezone);
-  if (from && to && from >= to) throw new BadRequest("from phải trước to");
+  const range = parseRange(q, timezone);
+  const channels = await resolveChannels(db, ctx, q.channel);
+  if (channels && "notFound" in channels) return channels;
   let agentId: string | undefined;
   const agent = typeof q.agent === "string" ? q.agent.trim() : "";
   if (agent) {
@@ -99,15 +139,15 @@ async function parseQuery(
   }
   return {
     ...(agentId ? { agentId } : {}),
-    ...(from ? { from } : {}),
-    ...(to ? { to } : {}),
+    ...(channels ? { channelIds: channels.ids } : {}),
+    ...range,
     limit: parseInt0(q.limit, limits.default, limits.max, "limit") || limits.default,
     offset: parseInt0(q.offset, 0, Number.MAX_SAFE_INTEGER, "offset"),
   };
 }
 
 function channelOf(s: SessionHistoryRow) {
-  return s.channelKind ? { kind: s.channelKind, name: s.channelName, chatKey: s.chatKey } : null;
+  return s.channelKind ? { id: s.channelId, kind: s.channelKind, name: s.channelName, chatKey: s.chatKey } : null;
 }
 
 export interface ExportedMessage {
@@ -193,7 +233,7 @@ export function renderMarkdown(
   return lines.join("\n");
 }
 
-function fail(reply: FastifyReply, err: unknown) {
+export function failHistory(reply: FastifyReply, err: unknown) {
   if (err instanceof BadRequest) return reply.code(400).send({ error: err.message });
   throw err;
 }
@@ -227,8 +267,65 @@ export async function handleSessionList(
       })),
     };
   } catch (err) {
-    return fail(reply, err);
+    return failHistory(reply, err);
   }
+}
+
+/** Nội dung nhiều phiên một lần. `maxChars`: dừng khi bản Markdown dài quá mức (cho AI đọc). */
+export async function exportSessions(
+  db: Db,
+  ctx: WorkspaceContext,
+  timezone: string,
+  q: ParsedQuery,
+  withTools: boolean,
+  maxChars?: number,
+) {
+  const { total, sessions } = await querySessionHistory(db, ctx, q);
+  const msgs = await loadHistoryMessages(db, ctx, sessions.map((s) => s.id), q);
+  const bySession = new Map<string, HistoryMessage[]>();
+  for (const m of msgs) {
+    const arr = bySession.get(m.sessionId) ?? [];
+    arr.push(m);
+    bySession.set(m.sessionId, arr);
+  }
+  const agents = new Map((await listAgents(db, ctx)).map((a) => [a.id, a]));
+  let items = sessions.map((s) => ({
+    id: s.id,
+    title: s.title,
+    agentId: s.agentId,
+    agentKey: agents.get(s.agentId)?.key ?? null,
+    agentName: agents.get(s.agentId)?.name ?? null,
+    channel: channelOf(s),
+    createdAt: s.createdAt,
+    firstMessageAt: s.firstMessageAt,
+    lastMessageAt: s.lastMessageAt,
+    messages: toExportMessages(bySession.get(s.id) ?? [], withTools),
+  }));
+  if (maxChars) {
+    let chars = 0;
+    let n = 0;
+    for (const it of items) {
+      chars += renderMarkdown([it], timezone, "").length;
+      if (n && chars > maxChars) break;
+      n += 1;
+    }
+    items = items.slice(0, n);
+  }
+  const next = q.offset + items.length;
+  const nextOffset = items.length && next < total ? next : null;
+  const markdown = () => {
+    const range =
+      q.from || q.to
+        ? `${q.from ? formatInZone(q.from, timezone) : "đầu"} → ${q.to ? formatInZone(q.to, timezone) : "nay"}`
+        : "toàn bộ";
+    const header =
+      `# Lịch sử chat — ${range}\n\n` +
+      `Phiên ${items.length ? q.offset + 1 : 0}–${next} / ${total}` +
+      (nextOffset !== null ? ` · trang sau: offset=${nextOffset}` : "");
+    const text = renderMarkdown(items, timezone, header);
+    return maxChars && text.length > maxChars * 1.2 ? `${text.slice(0, maxChars)}\n… [phiên dài, đã cắt — thu hẹp from/to để đọc tiếp]` : text;
+  };
+  return { total, items, nextOffset, markdown };
 }
 
 export function registerSessionHistoryRoutes(app: FastifyInstance, deps: { db: Db; timezone: string }) {
@@ -245,38 +342,12 @@ export function registerSessionHistoryRoutes(app: FastifyInstance, deps: { db: D
       }
       const withTools = raw.tools === "1" || raw.tools === "true";
 
-      const { total, sessions } = await querySessionHistory(db, req.authCtx, q);
-      const msgs = await loadHistoryMessages(
-        db,
-        req.authCtx,
-        sessions.map((s) => s.id),
-        q,
-      );
-      const bySession = new Map<string, HistoryMessage[]>();
-      for (const m of msgs) {
-        const arr = bySession.get(m.sessionId) ?? [];
-        arr.push(m);
-        bySession.set(m.sessionId, arr);
-      }
-      const agents = new Map((await listAgents(db, req.authCtx)).map((a) => [a.id, a]));
-      const items = sessions.map((s) => ({
-        id: s.id,
-        title: s.title,
-        agentId: s.agentId,
-        agentKey: agents.get(s.agentId)?.key ?? null,
-        agentName: agents.get(s.agentId)?.name ?? null,
-        channel: channelOf(s),
-        createdAt: s.createdAt,
-        firstMessageAt: s.firstMessageAt,
-        lastMessageAt: s.lastMessageAt,
-        messages: toExportMessages(bySession.get(s.id) ?? [], withTools),
-      }));
-      const next = q.offset + sessions.length;
-      const nextOffset = next < total ? next : null;
+      const { total, items, nextOffset, markdown } = await exportSessions(db, req.authCtx, timezone, q, withTools);
 
       // Nội dung chat có thể chứa thông tin khách — ghi lại ai xuất, lọc gì.
       await recordAudit(db, req.authCtx, "sessions.export", {
         agentId: q.agentId ?? null,
+        channelIds: q.channelIds ?? null,
         from: q.from?.toISOString() ?? null,
         to: q.to?.toISOString() ?? null,
         offset: q.offset,
@@ -292,21 +363,13 @@ export function registerSessionHistoryRoutes(app: FastifyInstance, deps: { db: D
           sessions: items,
         };
       }
-      const range =
-        q.from || q.to
-          ? `${q.from ? formatInZone(q.from, timezone) : "đầu"} → ${q.to ? formatInZone(q.to, timezone) : "nay"}`
-          : "toàn bộ";
-      const header =
-        `# Lịch sử chat — ${range}\n\n` +
-        `Phiên ${q.offset + 1}–${q.offset + items.length} / ${total}` +
-        (nextOffset !== null ? ` · trang sau: offset=${nextOffset}` : "");
       return reply
         .type("text/markdown; charset=utf-8")
         .header("x-penai-total", String(total))
         .header("x-penai-next-offset", nextOffset === null ? "" : String(nextOffset))
-        .send(renderMarkdown(items, timezone, header));
+        .send(markdown());
     } catch (err) {
-      return fail(reply, err);
+      return failHistory(reply, err);
     }
   });
 }

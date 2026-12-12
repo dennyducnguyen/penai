@@ -33,6 +33,7 @@ import {
   listAgents,
   listSessions,
   loadMessages,
+  listMessageFeedback,
   appendMessage,
   createSession,
   createChannel,
@@ -283,6 +284,7 @@ import {
 } from "./skills-fs.js";
 import {
   allowedWhileMustChange,
+  historyKeyAllowed,
   isCrossSiteMutation,
   memberAllowed,
   registerAuthRoutes,
@@ -291,6 +293,8 @@ import {
   scopedOperatorAllowed,
 } from "./web-auth.js";
 import { registerLibraryRoutes } from "./library.js";
+import { registerChatHistoryRoutes } from "./chat-history.js";
+import { HISTORY_SCOPES } from "./mcp-history-tools.js";
 import { handleSessionList, hasHistoryQuery, registerSessionHistoryRoutes } from "./session-history.js";
 import { registerInboxRoutes } from "./inbox.js";
 import { registerMetaRoutes, unregisterMetaWebhook } from "./meta-channels.js";
@@ -743,6 +747,9 @@ export function buildApp(deps: AppDeps): FastifyInstance {
           .code(403)
           .send({ error: "Bạn cần đổi mật khẩu trước khi tiếp tục", code: "must_change_password" });
       }
+    }
+    if (resolved.auth.historyOnly && !historyKeyAllowed(req.method, path)) {
+      return reply.code(403).send({ error: "Khóa API này chỉ dùng để đọc lịch sử chat" });
     }
     // Role member: allowlist fail-closed — chỉ chat với agent được gán
     if (req.authCtx.role === "member" && !memberAllowed(req.method, path)) {
@@ -3070,11 +3077,21 @@ export function buildApp(deps: AppDeps): FastifyInstance {
   });
   app.post("/v1/api-keys", async (req, reply) => {
     if (!requireRole(req, reply, "ws_admin")) return;
-    const b = req.body as { name?: string; role?: WorkspaceRole };
-    const role = b.role && ["ws_admin", "operator", "viewer"].includes(b.role) ? b.role : "operator";
+    const b = req.body as { name?: string; role?: WorkspaceRole; scope?: string; agentIds?: unknown };
     if (!b.name) return reply.code(400).send({ error: "Thiếu name" });
-    const r = await createApiKey(db, req.authCtx, { name: b.name, role });
-    await recordAudit(db, req.authCtx, "apikey.create", { name: b.name, role });
+    if (b.scope !== undefined && b.scope !== "full" && b.scope !== "history") return reply.code(400).send({ error: "scope phải là full | history" });
+    const scope = b.scope === "history" ? "history" : "full";
+    let agentIds: string[] | null = null;
+    if (b.agentIds !== undefined && b.agentIds !== null) {
+      const known = new Set((await listAgents(db, req.authCtx)).map((a) => a.id));
+      agentIds = Array.isArray(b.agentIds) ? b.agentIds.map(String) : [];
+      if (!agentIds.length || agentIds.some((x) => !known.has(x))) return reply.code(400).send({ error: "agentIds phải là danh sách id agent đang có" });
+    }
+    // Giới hạn theo agent / chỉ đọc lịch sử luôn chạy với vai trò Vận hành trong phạm vi đó
+    const role: WorkspaceRole =
+      scope === "history" || agentIds ? "operator" : b.role && ["ws_admin", "operator", "viewer"].includes(b.role) ? b.role : "operator";
+    const r = await createApiKey(db, req.authCtx, { name: b.name, role, scope, agentIds });
+    await recordAudit(db, req.authCtx, "apikey.create", { name: b.name, role, scope, agentIds });
     return reply.code(201).send({ id: r.id, apiKey: r.apiKey, note: "Lưu ngay — chỉ hiện 1 lần" });
   });
   app.delete("/v1/api-keys/:id", async (req, reply) => {
@@ -3102,6 +3119,7 @@ export function buildApp(deps: AppDeps): FastifyInstance {
   });
   // Xuất nội dung chat nhiều phiên (lọc agent + thời gian) — rút kiến thức cập nhật skill
   registerSessionHistoryRoutes(app, { db, timezone: deps.config.timezone });
+  registerChatHistoryRoutes(app, { db, timezone: deps.config.timezone });
 
   app.post("/v1/sessions", async (req, reply) => {
     if (!requireChat(req, reply)) return;
@@ -3127,7 +3145,11 @@ export function buildApp(deps: AppDeps): FastifyInstance {
     if (!session || !(await canAccessAgent(db, req.authCtx, session.agentId))) {
       return reply.code(404).send({ error: "Session không tồn tại" });
     }
-    return { messages: await loadMessages(db, req.authCtx, id) };
+    const [messages, feedback] = await Promise.all([
+      loadMessages(db, req.authCtx, id),
+      listMessageFeedback(db, req.authCtx, [id], { mine: true }),
+    ]);
+    return { messages, feedback: Object.fromEntries(feedback.map((f) => [f.seq, f.rating])) };
   });
 
   app.patch("/v1/sessions/:id", async (req, reply) => {
@@ -4135,7 +4157,7 @@ export function buildApp(deps: AppDeps): FastifyInstance {
     if (b.transport === "internal") {
       // PenAI Kênh (nội bộ): args = quyền + "channel:<uuid>" giới hạn kênh
       const args = Array.isArray(b.args) ? b.args.map(String) : [];
-      const bad = args.find((a) => !(CHANNEL_SCOPES as readonly string[]).includes(a) && !/^channel:[0-9a-f-]{36}$/i.test(a));
+      const bad = args.find((a) => !([...CHANNEL_SCOPES, ...HISTORY_SCOPES] as readonly string[]).includes(a) && !/^channel:[0-9a-f-]{36}$/i.test(a));
       if (bad) return reply.code(400).send({ error: `Quyền không hợp lệ: ${bad}` });
       b.args = args;
       delete b.command;
@@ -4889,6 +4911,7 @@ export function buildApp(deps: AppDeps): FastifyInstance {
       if (m.type === "connect") {
         const auth = m.apiKey ? await authenticateApiKey(db, m.apiKey) : null;
         if (!auth) return send({ type: "connect", ok: false, error: "API key sai" });
+        if (auth.scope === "history" || auth.agentIds) return send({ type: "connect", ok: false, error: "Khóa API giới hạn phạm vi không dùng được qua WebSocket" });
         wsCtx = { workspaceId: auth.workspaceId, userId: auth.userId, role: auth.role };
         return send({ type: "connect", ok: true, role: auth.role });
       }

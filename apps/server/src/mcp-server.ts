@@ -68,6 +68,7 @@ import { addWorkflowMcpTools, WORKFLOW_SCOPE_LABEL, WORKFLOW_SCOPES } from "./mc
 import type { WorkflowService } from "./workflow-service.js";
 import { addDbMcpTools, DB_SCOPE_LABEL, DB_SCOPES } from "./mcp-db-tools.js";
 import { addChannelMcpTools, CHANNEL_SCOPE_LABEL, CHANNEL_SCOPES } from "./mcp-channel-tools.js";
+import { HISTORY_SCOPE_LABEL, HISTORY_SCOPES } from "./mcp-history-tools.js";
 import type { WsdbService } from "./wsdb-service.js";
 import {
   fullInboxChannelIds,
@@ -90,6 +91,7 @@ export const MCP_SCOPES = [
   "whatsapp:send",
   "whatsapp:messages",
   ...CHANNEL_SCOPES,
+  ...HISTORY_SCOPES,
   ...WORKFLOW_SCOPES,
   ...DB_SCOPES,
 ] as const;
@@ -111,6 +113,7 @@ const SCOPE_LABEL: Record<Scope, string> = {
   "whatsapp:messages":
     "WhatsApp: đọc danh sách hội thoại và TOÀN BỘ nội dung tin nhắn (cá nhân + nhóm) — chỉ có tác dụng ở kênh quản trị đã bật cho phép",
   ...CHANNEL_SCOPE_LABEL,
+  ...HISTORY_SCOPE_LABEL,
   ...WORKFLOW_SCOPE_LABEL,
   ...DB_SCOPE_LABEL,
 };
@@ -237,6 +240,7 @@ const sendLocks = new Map<string, { busy: boolean; nextAt: number }>();
 interface ToolDeps {
   db: Db;
   dataDir: string;
+  timezone: string;
   workflows?: WorkflowService;
   wsdb?: WsdbService;
 }
@@ -353,11 +357,13 @@ function buildMcpServer(
           : "") +
         " Bộ công cụ chung cho MỌI kênh (Zalo, WhatsApp, Facebook Fanpage, Instagram…): channels_list → conversations_list / " +
         "messages_get / messages_search → message_send. Fanpage/Instagram: page_posts_list, page_post_create (đăng ngay lên trang công khai), " +
-        "page_comments_list, page_comment_reply, page_private_reply, page_comment_hide, page_insights.",
+        "page_comments_list, page_comment_reply, page_private_reply, page_comment_hide, page_insights. " +
+        "Phân tích nhiều đoạn chat theo khoảng ngày: chat_history_export (tin nhắn khách cả kênh), agent_sessions_export và " +
+        "agent_sessions_review (người dùng chat với agent) — còn next_offset thì gọi tiếp cho đủ.",
     },
   );
   for (const pf of platforms) addTools(pf);
-  if (p.scopes.some((s) => s.startsWith("channels:") || s.startsWith("pages:"))) addChannelMcpTools(server, p, deps);
+  if (p.scopes.some((s) => s.startsWith("channels:") || s.startsWith("pages:") || s.startsWith("history:"))) addChannelMcpTools(server, p, deps);
   if (deps.workflows) addWorkflowMcpTools(server, p, deps.workflows, deps.db);
   if (deps.wsdb) addDbMcpTools(server, p, deps.wsdb);
   return server;
@@ -1038,10 +1044,11 @@ export function isMcpPublicPath(path: string): boolean {
  * Không có quyền nào → mặc định mọi quyền kênh + Trang.
  */
 export function createInternalMcpServer(
-  deps: { db: Db; dataDir: string; brandName: () => string },
+  deps: { db: Db; dataDir: string; timezone: string; brandName: () => string },
   srv: { id: string; workspaceId: string; args: string[] },
 ): McpServer {
-  const scopes = srv.args.filter((a) => (CHANNEL_SCOPES as readonly string[]).includes(a));
+  // Không chọn quyền nào = mọi quyền kênh, KHÔNG gồm history:agents (phải tick rõ mới đọc được lịch sử chat với agent)
+  const scopes = srv.args.filter((a) => ([...CHANNEL_SCOPES, ...HISTORY_SCOPES] as readonly string[]).includes(a));
   const channelIds = srv.args.filter((a) => /^channel:[0-9a-f-]{36}$/i.test(a)).map((a) => a.slice(8));
   const principal: McpPrincipal = {
     ctx: { workspaceId: srv.workspaceId, userId: srv.workspaceId, role: "operator" },
@@ -1059,7 +1066,7 @@ export function createInternalMcpServer(
     scopes: scopes.length ? scopes : [...CHANNEL_SCOPES],
     internal: { channelIds: channelIds.length ? channelIds : null },
   };
-  return buildMcpServer({ db: deps.db, dataDir: deps.dataDir }, principal, deps.brandName(), [], new Set());
+  return buildMcpServer({ db: deps.db, dataDir: deps.dataDir, timezone: deps.timezone }, principal, deps.brandName(), [], new Set());
 }
 
 export function registerMcpServerRoutes(app: FastifyInstance, deps: { db: Db; dataDir: string; config: PenaiConfig; workflows?: WorkflowService; wsdb?: WsdbService }): void {
@@ -1416,8 +1423,8 @@ export function registerMcpServerRoutes(app: FastifyInstance, deps: { db: Db; da
     if (limited(`mcp:${principal.grant.id}`, 120, 60_000)) {
       return reply.code(429).header("retry-after", "30").send({ jsonrpc: "2.0", id: null, error: { code: -32000, message: "Rate limited" } });
     }
-    const { readable, kinds } = await messageReadableChannels({ db, dataDir: deps.dataDir }, principal.ctx);
-    const server = buildMcpServer({ db, dataDir: deps.dataDir, ...(deps.workflows ? { workflows: deps.workflows } : {}), ...(deps.wsdb ? { wsdb: deps.wsdb } : {}) }, principal, brand(), readable, kinds);
+    const { readable, kinds } = await messageReadableChannels({ db, dataDir: deps.dataDir, timezone: deps.config.timezone }, principal.ctx);
+    const server = buildMcpServer({ db, dataDir: deps.dataDir, timezone: deps.config.timezone, ...(deps.workflows ? { workflows: deps.workflows } : {}), ...(deps.wsdb ? { wsdb: deps.wsdb } : {}) }, principal, brand(), readable, kinds);
     const transport = new WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
     try {
       await server.connect(transport);

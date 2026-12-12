@@ -54,7 +54,7 @@ const mcp = new McpManager({
     `${publicBase}/oauth/mcp/callback`,
   // MCP "internal": agent dùng chính bộ công cụ MCP của PenAI (PenAI Kênh), không qua mạng/OAuth
   internalServer: (srv) =>
-    createInternalMcpServer({ db: db.db, dataDir: config.dataDir, brandName: () => config.branding?.name || "PenAI" }, srv),
+    createInternalMcpServer({ db: db.db, dataDir: config.dataDir, timezone: config.timezone, brandName: () => config.branding?.name || "PenAI" }, srv),
   persistOauth: async (serverId, workspaceId, encrypted) => {
     await saveMcpOauth(
       db.db,

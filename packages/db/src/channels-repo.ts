@@ -4,6 +4,7 @@ import type { Db } from "./client.js";
 import { agentScopeSql } from "./agent-scope.js";
 import { withWorkspace } from "./context.js";
 import {
+  sessions,
   channels,
   channelPairings,
   channelSessions,
@@ -171,8 +172,10 @@ export async function mapChannelSession(
   chatKey: string,
   sessionId: string,
 ): Promise<void> {
-  await withWorkspace(db, ctx, (tx) =>
-    tx
+  await withWorkspace(db, ctx, async (tx) => {
+    // Ghi luôn vào phiên: channel_sessions chỉ giữ phiên mới nhất, /new xong phiên cũ vẫn phải biết kênh.
+    await tx.update(sessions).set({ channelId, chatKey }).where(eq(sessions.id, sessionId));
+    await tx
       .insert(channelSessions)
       .values({
         workspaceId: ctx.workspaceId,
@@ -183,8 +186,8 @@ export async function mapChannelSession(
       .onConflictDoUpdate({
         target: [channelSessions.channelId, channelSessions.chatKey],
         set: { sessionId, lastActive: new Date() },
-      }),
-  );
+      });
+  });
 }
 
 // ===== Pairing =====
