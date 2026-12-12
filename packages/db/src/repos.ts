@@ -6,6 +6,7 @@ import type {
   WorkspaceContext,
 } from "@penai/shared";
 import type { Db } from "./client.js";
+import { agentInScope, agentScopeSql } from "./agent-scope.js";
 import { withWorkspace } from "./context.js";
 import { agentUserGrants, agents, messages, sessions } from "./schema.js";
 
@@ -21,7 +22,7 @@ export type SessionRow = typeof sessions.$inferSelect;
 export async function listAgents(db: Db, ctx: WorkspaceContext): Promise<AgentRow[]> {
   return withWorkspace(db, ctx, async (tx) => {
     if (ctx.role !== "member") {
-      return tx.select().from(agents).orderBy(asc(agents.createdAt));
+      return tx.select().from(agents).where(agentScopeSql(ctx, sql`${agents.id}`)).orderBy(asc(agents.createdAt));
     }
     const rows = await tx
       .select({ agents })
@@ -37,7 +38,7 @@ export async function listAgents(db: Db, ctx: WorkspaceContext): Promise<AgentRo
 
 /** Member có được gán agent này không (ws_admin/operator/viewer: luôn true). */
 export async function canAccessAgent(db: Db, ctx: WorkspaceContext, agentId: string): Promise<boolean> {
-  if (ctx.role !== "member") return true;
+  if (ctx.role !== "member") return agentInScope(ctx, agentId);
   const rows = await withWorkspace(db, ctx, (tx) =>
     tx
       .select({ id: agentUserGrants.id })
@@ -169,7 +170,11 @@ export async function listSessions(db: Db, ctx: WorkspaceContext): Promise<Sessi
         .where(eq(sessions.ownerUserId, ctx.userId))
         .orderBy(desc(sessions.updatedAt));
     }
-    return tx.select().from(sessions).orderBy(desc(sessions.updatedAt));
+    return tx
+      .select()
+      .from(sessions)
+      .where(agentScopeSql(ctx, sql`${sessions.agentId}`))
+      .orderBy(desc(sessions.updatedAt));
   });
 }
 
@@ -199,7 +204,7 @@ export async function getSession(
       .where(
         ctx.role === "member"
           ? and(eq(sessions.id, id), eq(sessions.ownerUserId, ctx.userId))
-          : eq(sessions.id, id),
+          : and(eq(sessions.id, id), agentScopeSql(ctx, sql`${sessions.agentId}`)),
       )
       .limit(1),
   );

@@ -1,6 +1,7 @@
 import { and, count, desc, eq, or, sql, type SQL } from "drizzle-orm";
 import type { WorkspaceContext } from "@penai/shared";
 import type { Db } from "./client.js";
+import { agentScopeSql } from "./agent-scope.js";
 import { withWorkspace } from "./context.js";
 import { cronJobs, cronRuns, type CronOrigin } from "./schema.js";
 
@@ -55,7 +56,7 @@ export async function createCronJob(
 
 export async function listCronJobs(db: Db, ctx: WorkspaceContext) {
   return withWorkspace(db, ctx, (tx) =>
-    tx.select().from(cronJobs).orderBy(desc(cronJobs.createdAt)),
+    tx.select().from(cronJobs).where(agentScopeSql(ctx, sql`${cronJobs.agentId}`)).orderBy(desc(cronJobs.createdAt)),
   );
 }
 
@@ -65,7 +66,11 @@ export async function getCronJob(
   id: string,
 ): Promise<CronJobRow | null> {
   const rows = await withWorkspace(db, ctx, (tx) =>
-    tx.select().from(cronJobs).where(eq(cronJobs.id, id)).limit(1),
+    tx
+      .select()
+      .from(cronJobs)
+      .where(and(eq(cronJobs.id, id), agentScopeSql(ctx, sql`${cronJobs.agentId}`)))
+      .limit(1),
   );
   return rows[0] ?? null;
 }

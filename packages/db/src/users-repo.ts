@@ -112,8 +112,12 @@ export interface WorkspaceUser {
   mustChangePassword: boolean;
   lastLoginAt: Date | null;
   createdAt: Date;
-  /** id agent được gán (chỉ có ý nghĩa với role member) */
+  /** id agent được gán (role member; role operator khi agentScope = selected) */
   agentIds: string[];
+  /** Vai trò operator: mọi agent | chỉ agent được gán */
+  agentScope: "all" | "selected";
+  /** Vai trò operator: được sửa cấu hình agent trong phạm vi */
+  canEditAgents: boolean;
 }
 
 export async function listWorkspaceUsers(db: Db, ctx: WorkspaceContext): Promise<WorkspaceUser[]> {
@@ -124,6 +128,8 @@ export async function listWorkspaceUsers(db: Db, ctx: WorkspaceContext): Promise
         email: users.email,
         name: users.name,
         role: workspaceMembers.role,
+        agentScope: workspaceMembers.agentScope,
+        canEditAgents: workspaceMembers.canEditAgents,
         isActive: users.isActive,
         passwordHash: users.passwordHash,
         mustChangePassword: users.mustChangePassword,
@@ -153,6 +159,8 @@ export async function listWorkspaceUsers(db: Db, ctx: WorkspaceContext): Promise
       lastLoginAt: r.lastLoginAt,
       createdAt: r.createdAt,
       agentIds: byUser.get(r.id) ?? [],
+      agentScope: r.agentScope === "selected" ? ("selected" as const) : ("all" as const),
+      canEditAgents: r.canEditAgents,
     }));
   });
 }
@@ -263,6 +271,19 @@ export async function updateMemberRole(
       .returning({ userId: workspaceMembers.userId }),
   );
   return rows.length > 0;
+}
+
+/** Phạm vi agent của vai trò operator (0041). */
+export async function updateMemberAgentScope(
+  db: Db,
+  ctx: WorkspaceContext,
+  userId: string,
+  patch: { agentScope?: "all" | "selected"; canEditAgents?: boolean },
+): Promise<void> {
+  if (patch.agentScope === undefined && patch.canEditAgents === undefined) return;
+  await withWorkspace(db, ctx, (tx) =>
+    tx.update(workspaceMembers).set(patch).where(eq(workspaceMembers.userId, userId)),
+  );
 }
 
 export async function updateUserProfile(

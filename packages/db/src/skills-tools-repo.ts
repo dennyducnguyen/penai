@@ -530,6 +530,16 @@ export async function listAgentsWithSkillGrant(
   });
 }
 
+/** Skill → các agent được cấp (một lần đọc cho cả trang). */
+export async function listSkillGrantMap(db: Db, ctx: WorkspaceContext): Promise<Map<string, string[]>> {
+  const rows = await withWorkspace(db, ctx, (tx) =>
+    tx.select({ skillId: skillAgentGrants.skillId, agentId: skillAgentGrants.agentId }).from(skillAgentGrants),
+  );
+  const out = new Map<string, string[]>();
+  for (const r of rows) out.set(r.skillId, [...(out.get(r.skillId) ?? []), r.agentId]);
+  return out;
+}
+
 // ===== Custom tools =====
 
 export interface EnabledCustomTool {

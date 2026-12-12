@@ -22,6 +22,13 @@ export interface WorkspaceContext {
   workspaceId: string;
   userId: string;
   role: WorkspaceRole;
+  /**
+   * Chỉ được đụng tới các agent này (vai trò Vận hành "Chỉ agent được chọn", 0041).
+   * Không có = không giới hạn theo agent. Mảng rỗng = không agent nào.
+   */
+  agentIds?: string[];
+  /** Vai trò Vận hành được sửa cấu hình, skill, lịch hẹn, trí nhớ của agent trong phạm vi. */
+  canEditAgents?: boolean;
 }
 
 const ROLE_RANK: Record<WorkspaceRole, number> = {

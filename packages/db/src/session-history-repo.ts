@@ -1,6 +1,7 @@
 import { sql, type SQL } from "drizzle-orm";
 import type { MessageContent, MessageRole, WorkspaceContext } from "@penai/shared";
 import type { Db } from "./client.js";
+import { agentScopeSql } from "./agent-scope.js";
 import { withWorkspace } from "./context.js";
 
 /**
@@ -69,6 +70,7 @@ export async function querySessionHistory(
   const conds: SQL[] = [];
   if (f.agentId) conds.push(sql`s.agent_id = ${f.agentId}::uuid`);
   if (ctx.role === "member") conds.push(sql`s.owner_user_id = ${ctx.userId}::uuid`);
+  if (ctx.agentIds !== undefined) conds.push(agentScopeSql(ctx, sql`s.agent_id`));
   if (timed) {
     conds.push(
       sql`EXISTS (SELECT 1 FROM messages m0 WHERE m0.session_id = s.id AND ${rangeOn(sql`m0.created_at`, f)})`,

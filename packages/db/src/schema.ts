@@ -82,6 +82,9 @@ export const workspaceMembers = pgTable(
       .notNull()
       .references(() => workspaces.id),
     role: text("role").notNull(),
+    // Vai trò operator: 'all' = mọi agent | 'selected' = chỉ agent trong agent_user_grants
+    agentScope: text("agent_scope").notNull().default("all"),
+    canEditAgents: boolean("can_edit_agents").notNull().default(false),
     createdAt: timestamp("created_at", { withTimezone: true })
       .notNull()
       .defaultNow(),
@@ -1144,6 +1147,8 @@ export const workflows = pgTable(
     lastRunStatus: text("last_run_status"),
     createdVia: text("created_via").notNull().default("dashboard"),
     lastChangeVia: text("last_change_via"),
+    /** 0041: thuộc agent nào (rỗng = chung của workspace). */
+    agentIds: uuid("agent_ids").array().notNull().default([]),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
@@ -1226,6 +1231,8 @@ export const workspaceSecrets = pgTable(
     version: integer("version").notNull().default(1),
     updatedVia: text("updated_via").notNull().default("dashboard"),
     updatedByWorkflow: uuid("updated_by_workflow"),
+    /** 0041: gắn cho agent nào (rỗng = chung của workspace). */
+    agentIds: uuid("agent_ids").array().notNull().default([]),
   },
   (t) => [uniqueIndex("workspace_secrets_workspace_id_name_key").on(t.workspaceId, t.name)],
 );

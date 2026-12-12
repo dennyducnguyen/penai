@@ -52,6 +52,7 @@ import {
   listInboxMessages,
   countInboxMessages,
   searchInboxMessages,
+  loadMemberContext,
   lookupMcpGrantPrincipal,
   lookupMemberships,
   markMcpRefreshUsed,
@@ -208,8 +209,11 @@ async function verifyAccess(db: Db, raw: string): Promise<McpPrincipal | null> {
   if (!grant || grant.revokedAt) return null;
   const p = await lookupMcpGrantPrincipal(db, grant.userId, grant.workspaceId);
   if (!p || !p.isActive || p.passwordVersion !== grant.passwordVersion) return null;
+  // Cùng phạm vi agent như khi người này đăng nhập Dashboard
+  const ctx = await loadMemberContext(db, grant.workspaceId, grant.userId);
+  if (!ctx) return null;
   void touchMcpOauthGrant(db, grant.id).catch(() => {});
-  return { ctx: { workspaceId: grant.workspaceId, userId: grant.userId, role: p.role }, grant, scopes: rec.scopes };
+  return { ctx, grant, scopes: rec.scopes };
 }
 
 // ===== Công cụ MCP =====

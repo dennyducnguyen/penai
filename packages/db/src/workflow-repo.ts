@@ -6,6 +6,7 @@
 import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
 import type { WorkspaceContext } from "@penai/shared";
 import type { Db } from "./client.js";
+import { agentScopeSql } from "./agent-scope.js";
 import { withWorkspace } from "./context.js";
 import {
   workflowLocks,
@@ -158,6 +159,15 @@ export async function setWorkflowNextRun(db: Db, ctx: WorkspaceContext, id: stri
 
 export async function listWorkflows(db: Db, ctx: WorkspaceContext): Promise<WorkflowRow[]> {
   return withWorkspace(db, ctx, (tx) => tx.select().from(workflows).orderBy(asc(workflows.name)));
+}
+
+/** Tên + người đứng tên mọi quy trình (cảnh báo khi khóa/gỡ người dùng). */
+export async function listWorkflowOwners(db: Db, ctx: WorkspaceContext) {
+  return withWorkspace(db, ctx, (tx) =>
+    tx
+      .select({ id: workflows.id, name: workflows.name, enabled: workflows.enabled, ownerUserId: workflows.ownerUserId })
+      .from(workflows),
+  );
 }
 
 export async function getWorkflow(db: Db, ctx: WorkspaceContext, id: string): Promise<WorkflowRow | null> {
@@ -656,6 +666,8 @@ export async function listRecentChannelChats(
     tx.execute(sql`
       SELECT cs.channel_id, cs.chat_key, coalesce(s.title, cs.chat_key) AS title, s.updated_at
       FROM channel_sessions cs JOIN sessions s ON s.id = cs.session_id
+        JOIN channels c ON c.id = cs.channel_id
+      WHERE ${agentScopeSql(ctx, sql`c.agent_id`)}
       ORDER BY s.updated_at DESC
       LIMIT ${limit}`),
   );
