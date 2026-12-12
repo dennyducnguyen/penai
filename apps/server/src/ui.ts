@@ -709,7 +709,7 @@ export const INDEX_HTML = `<!doctype html>
       '<div class="row"><select id="nProv" style="flex:1"></select><select id="nModel" style="flex:2"></select><input id="nModelFree" placeholder="hoặc gõ model id" style="flex:1"></div>' +
       '<div class="muted" style="font-size:.75rem">Chọn provider rồi chọn model trong danh sách; provider không liệt kê model thì gõ tay (vd gpt-5.5).</div>' +
       '<div class="row" style="margin-top:10px"><div><label>Thinking (suy luận)</label><select id="nThink"><option value="off">off — nhanh nhất</option><option value="minimal">minimal</option><option value="low">low</option><option value="medium">medium — cân bằng</option><option value="high">high — kỹ nhất</option></select></div>' +
-      '<div><label>Max vòng lặp tool</label><input id="nIter" type="number" value="10" min="1" max="50" style="width:90px"></div></div>' +
+      '<div><label>Max vòng lặp tool</label><input id="nIter" type="number" value="50" min="1" max="100" style="width:90px"></div></div>' +
       '<label style="display:flex;align-items:center;gap:7px;margin-top:10px"><input id="nWsMem" type="checkbox" checked style="flex:0"> Dùng Workspace Semantic <span class="muted">— kiến thức chung của workspace</span></label>' +
       '<label style="margin-top:10px">System prompt (tính cách, nhiệm vụ, quy tắc trả lời)</label>' +
       '<textarea id="nPrompt" rows="10" style="width:100%;font-size:.85rem" placeholder="Ví dụ:&#10;Bạn là trợ lý kinh doanh của công ty ABC.&#10;- Trả lời tiếng Việt, ngắn gọn, thân thiện.&#10;- Khi khách hỏi giá: tra tài liệu trong Vault trước.&#10;- Không hứa hẹn điều chưa chắc chắn."></textarea>' +
@@ -733,7 +733,7 @@ export const INDEX_HTML = `<!doctype html>
       if (!model) errs.push("chọn hoặc gõ model");
       if (errs.length) { $("#nMsg", dlg).innerHTML = '<span class="err">' + esc(errs.join(" · ")) + "</span>"; return; }
       $("#nMsg", dlg).textContent = "Đang tạo...";
-      api("/v1/agents", { method: "POST", body: { key: key, name: name, provider: $("#nProv", dlg).value, model: model, systemPrompt: $("#nPrompt", dlg).value, maxIterations: parseInt($("#nIter", dlg).value, 10) || 10, workspaceMemoryEnabled: $("#nWsMem", dlg).checked } })
+      api("/v1/agents", { method: "POST", body: { key: key, name: name, provider: $("#nProv", dlg).value, model: model, systemPrompt: $("#nPrompt", dlg).value, maxIterations: parseInt($("#nIter", dlg).value, 10) || 50, workspaceMemoryEnabled: $("#nWsMem", dlg).checked } })
         .then(function (r) {
           var think = $("#nThink", dlg).value;
           var after = think !== "off" ? api("/v1/agents/" + r.agent.id, { method: "PATCH", body: { thinkingLevel: think } }) : Promise.resolve();
@@ -759,7 +759,7 @@ export const INDEX_HTML = `<!doctype html>
         '<label style="margin-top:8px">Model</label>' +
         '<div class="row"><select id="dProv" style="flex:1"></select><select id="dModel" style="flex:2"></select><input id="dModelFree" placeholder="hoặc gõ model id" style="flex:1"></div>' +
         '<div class="row" style="margin-top:8px"><span class="muted">Thinking:</span><select id="dThink"><option>off</option><option>minimal</option><option>low</option><option>medium</option><option>high</option></select>' +
-        '<span class="muted">Max vòng lặp:</span><input id="dIter" type="number" min="1" max="50" style="width:80px;flex:0"></div>' +
+        '<span class="muted">Max vòng lặp:</span><input id="dIter" type="number" min="1" max="100" style="width:80px;flex:0"></div>' +
         '<label style="display:flex;align-items:center;gap:7px;margin-top:9px"><input id="dWsMem" type="checkbox" style="flex:0"> Dùng Workspace Semantic <span class="muted">— tắt nếu agent không được dùng kiến thức chung</span></label>' +
         '<label style="display:flex;align-items:center;gap:7px;margin-top:6px"><input id="dLibW" type="checkbox" style="flex:0"> Cho agent ghi vào Thư viện file của mình <span class="muted">— mặc định chỉ đọc · <a href="#/library?agent=' + esc(a.id) + '" id="dLibLink">mở thư viện của agent</a></span></label>' +
         '<div id="dBrWrap" hidden><label>Hồ sơ trình duyệt <span class="muted">— cookie đăng nhập sẵn cho tool browser (quản lý ở <a href="#/browser" id="dBrLink">Trình duyệt</a>)</span></label><select id="dBr" style="width:100%"><option value="">(trình duyệt trống — không đăng nhập sẵn)</option></select></div>' +
@@ -775,7 +775,7 @@ export const INDEX_HTML = `<!doctype html>
       wireModelPicker(dlg, "#dProv", "#dModel", "#dModelFree", { provider: a.provider, model: a.model });
       $("#dName", dlg).value = a.name || "";
       $("#dThink", dlg).value = a.thinkingLevel || "off";
-      $("#dIter", dlg).value = a.maxIterations || 10;
+      $("#dIter", dlg).value = a.maxIterations || 50;
       $("#dWsMem", dlg).checked = a.workspaceMemoryEnabled !== false;
       $("#dLibW", dlg).checked = a.libraryWritable === true;
       $("#dLibLink", dlg).onclick = function () { dlg.close(); dlg.remove(); };
@@ -841,7 +841,7 @@ export const INDEX_HTML = `<!doctype html>
           provider: $("#dProv", dlg).value,
           model: model,
           thinkingLevel: $("#dThink", dlg).value,
-          maxIterations: parseInt($("#dIter", dlg).value, 10) || 10,
+          maxIterations: parseInt($("#dIter", dlg).value, 10) || 50,
           systemPrompt: $("#dPrompt", dlg).value,
           providerFallback: fb,
           disabledTools: disabledNow,
@@ -2648,6 +2648,35 @@ export const INDEX_HTML = `<!doctype html>
     };
   }
 
+  // Mô tả MCP (agent đọc để chọn đúng MCP) + tool ghim
+  function openMcpHints(r, reload) {
+    var dlg = el("dialog", { style: "width:640px;max-width:95vw;padding:20px" });
+    var pinned = r.pinnedTools || [];
+    dlg.innerHTML = '<h3 style="margin-top:0">Mô tả & ghim tool: ' + esc(r.name) + '</h3>' +
+      '<label>MCP này dùng để làm gì?</label><textarea id="mhDesc" rows="3" maxlength="500" style="width:100%" placeholder="Vd: tra đơn hàng, tồn kho và khách hàng trên KiotViet"></textarea>' +
+      '<div class="muted" style="font-size:.8rem">Agent có nhiều MCP sẽ đọc câu này để chọn đúng MCP trước, rồi mới mở danh sách tool. Để trống = lấy mô tả MCP tự gửi về.</div>' +
+      '<label style="margin-top:10px">Tool ghim <span class="muted">— hay dùng, luôn nạp sẵn (chỉ cần khi agent có nhiều tool)</span></label>' +
+      '<div id="mhTools" style="max-height:260px;overflow:auto;border:1px solid var(--border,#3333);border-radius:8px;padding:8px"></div>' +
+      '<div class="row" style="margin-top:14px"><button id="mhSave">Lưu</button><button id="mhClose" class="ghost">Đóng</button><span id="mhMsg" class="muted"></span></div>';
+    document.body.appendChild(dlg); dlg.showModal();
+    $("#mhDesc", dlg).value = r.description || "";
+    var box = $("#mhTools", dlg);
+    if (!(r.tools || []).length) box.innerHTML = '<span class="muted">Chưa kết nối nên chưa có danh sách tool.</span>';
+    (r.tools || []).forEach(function (t) {
+      var lb = el("label", { style: "display:flex;gap:6px;align-items:center;margin:2px 0" });
+      var cb = el("input", { type: "checkbox", value: t, style: "width:auto" }); cb.checked = pinned.indexOf(t) >= 0;
+      lb.appendChild(cb); lb.appendChild(document.createTextNode(t)); box.appendChild(lb);
+    });
+    function close() { dlg.close(); dlg.remove(); }
+    $("#mhClose", dlg).onclick = close;
+    $("#mhSave", dlg).onclick = function () {
+      var body = { description: $("#mhDesc", dlg).value };
+      if ((r.tools || []).length) body.pinnedTools = Array.prototype.map.call(box.querySelectorAll("input:checked"), function (x) { return x.value; });
+      api("/v1/mcp/" + r.id + "/hints", { method: "PUT", body: body }).then(function () { toast("Đã lưu"); close(); reload(); })
+        .catch(function (e) { $("#mhMsg", dlg).innerHTML = '<span class="err">' + esc(e.message) + "</span>"; });
+    };
+  }
+
   PAGES.mcp = crudPage({
     title: "MCP Servers", sub: "Kết nối MCP server (stdio / sse / http, hoặc «PenAI Kênh» nội bộ để agent nhắn tin, đăng bài, trả lời bình luận trên các kênh của chính PenAI) — kết nối ngay, tự kết nối lại khi rớt (ping 30s), hỗ trợ OAuth cho server http/sse. Cột «Phạm vi»: Mọi agent, hoặc Chỉ agent được cấp (tick ở trang Agents → Sửa). Cột «Người dùng»: Mọi người, hoặc Chỉ người được cấp (nút Người dùng). Token hết hạn / đổi địa chỉ: bấm «Sửa».",
     list: "/v1/mcp", key: "servers", cols: ["Tên", "Transport", "Nguồn", "Trạng thái", "Phạm vi", "Người dùng", ""],
@@ -2658,10 +2687,12 @@ export const INDEX_HTML = `<!doctype html>
       '<label id="mCmdLbl">Command + args (cách nhau dấu cách)</label><input id="mCmd" placeholder="npx -y @modelcontextprotocol/server-filesystem /tmp" style="width:100%">' +
       '<label id="mUrlLbl" style="display:none">URL server</label><input id="mUrl" placeholder="https://..." style="width:100%;display:none">' +
       '<label id="mEnvLbl">Biến môi trường (mỗi dòng KEY=value; với http/sse dùng làm HTTP header)</label><textarea id="mEnv" rows="2" style="width:100%" placeholder="API_KEY=xxx"></textarea>' +
+      '<label>MCP này dùng để làm gì? <span class="muted">(agent đọc để chọn đúng MCP — để trống cũng được)</span></label><input id="mDesc" maxlength="500" placeholder="Vd: tra đơn hàng, tồn kho trên KiotViet" style="width:100%">' +
       '<div class="row" style="margin-top:6px"><button id="mTest" class="ghost">Kiểm tra kết nối</button><span id="mTestMsg" class="muted"></span></div>',
     collect: function () {
       var tr = $("#mTr").value;
       var body = { name: $("#mName").value.trim(), transport: tr };
+      if ($("#mDesc").value.trim()) body.description = $("#mDesc").value.trim();
       if (tr === "internal") {
         body.args = Array.prototype.map.call(document.querySelectorAll("#mIntScopes input:checked"), function (x) { return x.value; })
           .concat(Array.prototype.map.call(document.querySelectorAll("#mIntCh input:checked"), function (x) { return "channel:" + x.value; }));
@@ -2690,7 +2721,7 @@ export const INDEX_HTML = `<!doctype html>
       if (r.connected) st = '<span class="pill ok">đã kết nối · ' + r.toolCount + " tool</span>";
       else if (r.needsAuth) st = '<span class="pill" style="background:#7a5c00;color:#ffd97a">cần đăng nhập OAuth</span>';
       else st = '<span class="pill err">' + esc(r.error ? "lỗi" : "chưa kết nối") + "</span>";
-      return "<td>" + esc(r.name) + "</td><td><code>" + esc(r.transport) + "</code></td><td><code>" + esc(src.trim()) + "</code></td><td>" + st + "</td>";
+      return "<td>" + esc(r.name) + (r.description ? '<div class="muted" style="font-size:.8rem;max-width:260px">' + esc(r.description) + "</div>" : "") + "</td><td><code>" + esc(r.transport) + "</code></td><td><code>" + esc(src.trim()) + "</code></td><td>" + st + "</td>";
     },
     extraCell: function (tr, r, reload) {
       var td = tr.lastElementChild; // gắn thêm nút cạnh nút Xóa
@@ -2728,6 +2759,9 @@ export const INDEX_HTML = `<!doctype html>
         td.insertBefore(ed, td.firstChild);
         td.insertBefore(document.createTextNode(" "), ed.nextSibling);
       }
+      var hb = el("button", { "class": "ghost sm", title: "MCP này dùng để làm gì + tool luôn nạp sẵn" }, "Mô tả & ghim");
+      hb.onclick = function () { openMcpHints(r, reload); };
+      td.insertBefore(hb, td.firstChild); td.insertBefore(document.createTextNode(" "), hb.nextSibling);
       var rc = el("button", { "class": "ghost sm" }, "Kết nối lại");
       rc.onclick = function () {
         rc.disabled = true; rc.textContent = "Đang nối...";

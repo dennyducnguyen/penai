@@ -441,7 +441,7 @@ const CreateAgentBody = z.object({
   systemPrompt: z.string().default(""),
   provider: z.string().min(1),
   model: z.string().min(1),
-  maxIterations: z.number().int().min(1).max(50).optional(),
+  maxIterations: z.number().int().min(1).max(100).optional(),
   workspaceMemoryEnabled: z.boolean().optional(),
 });
 
@@ -531,7 +531,7 @@ const UpdateAgentBody = z.object({
   systemPrompt: z.string().optional(),
   provider: z.string().min(1).optional(),
   model: z.string().min(1).optional(),
-  maxIterations: z.number().int().min(1).max(50).optional(),
+  maxIterations: z.number().int().min(1).max(100).optional(),
   providerFallback: FallbackSchema.optional(),
   disabledTools: z.array(z.string()).optional(),
   thinkingLevel: z.enum(["off", "minimal", "low", "medium", "high"]).optional(),
@@ -3961,7 +3961,7 @@ export function buildApp(deps: AppDeps): FastifyInstance {
     if (!requireRole(req, reply, "ws_admin")) return;
     const b = req.body as {
       name?: string; transport?: "stdio" | "sse" | "http" | "internal";
-      command?: string; args?: string[]; url?: string; env?: string;
+      command?: string; args?: string[]; url?: string; env?: string; description?: string;
     };
     if (!b.name || !b.transport) return reply.code(400).send({ error: "Thiếu name/transport" });
     if (!["stdio", "sse", "http", "internal"].includes(b.transport)) return reply.code(400).send({ error: "transport không hợp lệ" });
@@ -3982,6 +3982,7 @@ export function buildApp(deps: AppDeps): FastifyInstance {
       ...(b.args ? { args: b.args } : {}),
       ...(b.url ? { url: b.url } : {}),
       ...(b.env ? { envEncrypted: encryptSecret(b.env) } : {}),
+      ...(typeof b.description === "string" ? { description: b.description.trim().slice(0, 500) } : {}),
     });
     // Kết nối ngay, không bắt restart
     let status: unknown = null;
@@ -4061,6 +4062,19 @@ export function buildApp(deps: AppDeps): FastifyInstance {
       });
     }
     return { server: { id: s.id, name: s.name }, status };
+  });
+  // Mô tả "dùng để làm gì" + tool ghim (luôn nạp sẵn khi agent có nhiều tool MCP).
+  // Không đổi kết nối nên áp dụng ngay, cả cho kết nối nội bộ «PenAI Kênh».
+  app.put("/v1/mcp/:id/hints", async (req, reply) => {
+    if (!requireRole(req, reply, "ws_admin")) return;
+    const { id } = req.params as { id: string };
+    const b = (req.body ?? {}) as { description?: unknown; pinnedTools?: unknown };
+    const s = await updateMcpServer(db, req.authCtx, id, {
+      ...(typeof b.description === "string" ? { description: b.description.trim().slice(0, 500) } : {}),
+      ...(Array.isArray(b.pinnedTools) ? { pinnedTools: [...new Set(b.pinnedTools.map(String))].slice(0, 100) } : {}),
+    });
+    if (!s) return reply.code(404).send({ error: "MCP server không tồn tại" });
+    return { ok: true, description: s.description, pinnedTools: s.pinnedTools };
   });
   app.delete("/v1/mcp/:id", async (req, reply) => {
     if (!requireRole(req, reply, "ws_admin")) return;

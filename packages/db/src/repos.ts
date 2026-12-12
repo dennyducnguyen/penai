@@ -97,7 +97,7 @@ export async function createAgent(
         systemPrompt: input.systemPrompt ?? "",
         provider: input.provider,
         model: input.model,
-        maxIterations: input.maxIterations ?? 10,
+        maxIterations: input.maxIterations ?? 50,
         workspaceMemoryEnabled: input.workspaceMemoryEnabled ?? true,
       })
       .returning(),

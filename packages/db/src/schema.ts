@@ -120,7 +120,7 @@ export const agents = pgTable(
     systemPrompt: text("system_prompt").notNull().default(""),
     provider: text("provider").notNull(),
     model: text("model").notNull(),
-    maxIterations: integer("max_iterations").notNull().default(10),
+    maxIterations: integer("max_iterations").notNull().default(50),
     providerFallback: jsonb("provider_fallback").notNull().default([]),
     disabledTools: jsonb("disabled_tools").notNull().default([]),
     thinkingLevel: text("thinking_level").notNull().default("off"),
@@ -737,6 +737,9 @@ export const mcpServers = pgTable(
     userPolicy: text("user_policy").notNull().default("all"),
     // OAuth session mã hóa (client DCR + tokens + PKCE verifier) cho http/sse
     oauthEncrypted: text("oauth_encrypted"),
+    // Dùng để làm gì (agent đọc để chọn MCP) + tool luôn nạp sẵn (tên gốc)
+    description: text("description").notNull().default(""),
+    pinnedTools: jsonb("pinned_tools").notNull().default([]),
     enabled: boolean("enabled").notNull().default(true),
     createdAt: timestamp("created_at", { withTimezone: true })
       .notNull()

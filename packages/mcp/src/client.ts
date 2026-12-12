@@ -169,9 +169,24 @@ export class McpConnection {
     throw new Error(`Transport chưa hỗ trợ: ${cfg.transport}`);
   }
 
+  /** Chỉ dẫn sử dụng server tự gửi về lúc kết nối (nếu có). */
+  instructions(): string {
+    return this.client.getInstructions() ?? "";
+  }
+
   async listTools(): Promise<McpTool[]> {
-    const res = await this.client.listTools();
-    return res.tools.map((t) => ({
+    // Server nhiều tool trả danh sách theo trang (nextCursor) — đọc hết mọi trang.
+    const all: Awaited<ReturnType<Client["listTools"]>>["tools"] = [];
+    let cursor: string | undefined;
+    const seen = new Set<string>();
+    do {
+      const res = await this.client.listTools(cursor ? { cursor } : undefined);
+      all.push(...res.tools);
+      cursor = res.nextCursor;
+      if (cursor && seen.has(cursor)) break; // server lỗi trả lặp trang
+      if (cursor) seen.add(cursor);
+    } while (cursor);
+    return all.map((t) => ({
       name: t.name,
       description: t.description ?? "",
       inputSchema: (t.inputSchema as Record<string, unknown>) ?? { type: "object", properties: {} },
