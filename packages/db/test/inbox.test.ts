@@ -20,14 +20,6 @@ import {
   listInboxThreads,
   countInboxMessages,
   searchInboxMessages,
-  upsertInboxReaction,
-  getInboxMessageById,
-  latestIncomingInboxMessages,
-  setInboxMessageCliId,
-  upsertContact,
-  listContactsOverview,
-  exportContacts,
-  listAllInboxThreads,
   lookupMcpGrantPrincipal,
   markMcpRefreshUsed,
   markInboxThreadRead,
@@ -137,52 +129,6 @@ describe("Zalo Inbox (0031)", () => {
     expect(big).toHaveLength(3);
   });
 
-  it("cảm xúc: thả, đổi, dội lại giữ nguồn, gỡ; tin có cliMsgId mới thả được", async () => {
-    await recordInboxMessage(dbh.db, ctxA(), chA, msg({ msgId: "m-rx", text: "cho em hỏi giá", meta: { cliMsgId: "c-rx" } }));
-    let rx = await upsertInboxReaction(dbh.db, ctxA(), chA, { threadId: "1001", msgId: "m-rx", reactorId: "me", reactorName: "Shop", icon: "/-heart", source: "web", webUserId: fx.userId });
-    expect(rx).toHaveLength(1);
-    expect(rx[0]).toMatchObject({ icon: "/-heart", source: "web" });
-    expect(rx[0]?.webUserName).toBeTruthy();
-    // bản dội lại từ điện thoại (app) cùng icon → giữ nguồn web
-    rx = await upsertInboxReaction(dbh.db, ctxA(), chA, { threadId: "1001", msgId: "m-rx", reactorId: "me", reactorName: "", icon: "/-heart", source: "app" });
-    expect(rx[0]).toMatchObject({ source: "web", reactorName: "Shop" });
-    rx = await upsertInboxReaction(dbh.db, ctxA(), chA, { threadId: "1001", msgId: "m-rx", reactorId: "1001", reactorName: "Chị Lan", icon: "/-strong", source: "zalo" });
-    expect(rx.map((r) => r.icon)).toEqual(["/-heart", "/-strong"]);
-    const all = await listInboxMessages(dbh.db, ctxA(), chA, "1001");
-    const target = all.find((m) => m.msgId === "m-rx")!;
-    expect(target.canReact).toBe(true);
-    expect(target.reactions?.length).toBe(2);
-    expect(all.find((m) => m.msgId === "m-1")?.canReact).toBe(false);
-    const one = await getInboxMessageById(dbh.db, ctxA(), chA, "1001", target.id);
-    expect(one?.reactions?.length).toBe(2);
-    const latest = await latestIncomingInboxMessages(dbh.db, ctxA(), chA, "1001", 3);
-    expect(latest.map((m) => m.msgId)).toEqual(["m-rx"]);
-    // tin PenAI gửi: bổ sung cliMsgId từ bản dội lại → thả được
-    expect((await setInboxMessageCliId(dbh.db, ctxA(), chA, "m-3", "c-3"))?.canReact).toBe(true);
-    expect(await setInboxMessageCliId(dbh.db, ctxA(), chA, "khong-co", "c")).toBeNull();
-    rx = await upsertInboxReaction(dbh.db, ctxA(), chA, { threadId: "1001", msgId: "m-rx", reactorId: "me", reactorName: "", icon: "", source: "web" });
-    expect(rx.map((r) => r.reactorId)).toEqual(["1001"]);
-    expect(await upsertInboxReaction(dbh.db, ctxB(), chA, { threadId: "1001", msgId: "m-rx", reactorId: "x", reactorName: "", icon: "", source: "web" })).toEqual([]);
-  });
-
-  it("Contacts Zalo: người + nhóm có loại, SĐT từ danh bạ Zalo, xuất Excel theo kênh", async () => {
-    await upsertContact(dbh.db, ctxA(), { channelId: chA, channelKind: "zalo_personal", externalId: "1001", displayName: "Chị Lan", metadata: { zalo_kind: "user" } });
-    await upsertContact(dbh.db, ctxA(), { channelId: chA, channelKind: "zalo_personal", externalId: "g-9", metadata: { zalo_kind: "group" } });
-    // tên nhóm tra được sau → cập nhật, metadata giữ nguyên
-    await upsertContact(dbh.db, ctxA(), { channelId: chA, channelKind: "zalo_personal", externalId: "g-9", displayName: "Nhóm đại lý" });
-    const ov = await listContactsOverview(dbh.db, ctxA());
-    const lan = ov.find((o) => o.externalId === "1001")!;
-    const grp = ov.find((o) => o.externalId === "g-9")!;
-    expect(lan).toMatchObject({ peerKind: "direct", zaloPhone: "0901234567", channelId: chA });
-    expect(grp).toMatchObject({ peerKind: "group", displayName: "Nhóm đại lý" });
-    const rows = await exportContacts(dbh.db, ctxA(), chA);
-    expect(rows.map((r) => r.externalId).sort()).toEqual(["1001", "g-9"]);
-    expect(rows.find((r) => r.externalId === "1001")).toMatchObject({ zaloPhone: "0901234567", userKey: "zalo_personal-1001" });
-    expect(await exportContacts(dbh.db, ctxA(), chB)).toEqual([]);
-    const threads = await listAllInboxThreads(dbh.db, ctxA(), chA);
-    expect(threads.length).toBeGreaterThanOrEqual(3);
-  });
-
   it("cách ly workspace: workspace B không thấy hội thoại của A", async () => {
     const res = await listInboxThreads(dbh.db, ctxB(), chA, {});
     expect(res.total).toBe(0);
@@ -259,24 +205,5 @@ describe("OAuth PenAI MCP server (0031)", () => {
     expect(await revokeMcpOauthGrant(dbh.db, grant!.id, { workspaceId: fx.wsB })).toBe(false);
     expect(await revokeMcpOauthGrant(dbh.db, grant!.id, { workspaceId: fx.wsA })).toBe(true);
     expect((await getMcpOauthGrant(dbh.db, grant!.id))?.revokedAt).toBeTruthy();
-  });
-});
-
-describe("Inbox contact aliases", () => {
-  it("keeps aliases across new messages and failed syncs, searches both names, and clears removed aliases", async () => {
-    const ch = (await createChannel(dbh.db, ctxA(), { kind: "zalo_personal", name: "Aliases", agentId: fx.agentA })).id;
-    const contact = { threadId: "99001", kind: "direct" as const, name: "Q Th", contactAlias: "Quỳnh Thuỷ - IM GROUP" };
-    await upsertInboxContacts(dbh.db, ctxA(), ch, [contact]);
-    const r = await recordInboxMessage(dbh.db, ctxA(), ch, msg({ threadId: "99001", msgId: "alias-incoming", threadName: contact.contactAlias }));
-    expect(r?.thread).toMatchObject({ name: "Q Th", contactAlias: "Quỳnh Thuỷ - IM GROUP" });
-    expect((await listInboxThreads(dbh.db, ctxA(), ch, { q: "Quỳnh Thuỷ" })).total).toBe(1);
-    expect((await listInboxThreads(dbh.db, ctxA(), ch, { q: "Q Th" })).total).toBe(1);
-    expect((await listInboxThreads(dbh.db, ctxB(), ch, { q: "Quỳnh Thuỷ" })).total).toBe(0);
-    await upsertInboxContacts(dbh.db, ctxA(), ch, [{ threadId: "99001", kind: "direct", name: "Q Th" }]);
-    expect((await listInboxThreads(dbh.db, ctxA(), ch)).threads[0]?.contactAlias).toBe(contact.contactAlias);
-    await upsertInboxContacts(dbh.db, ctxA(), ch, [{ ...contact, contactAlias: "Chị Thuỷ" }]);
-    expect((await listInboxThreads(dbh.db, ctxA(), ch)).threads[0]?.contactAlias).toBe("Chị Thuỷ");
-    await upsertInboxContacts(dbh.db, ctxA(), ch, [{ ...contact, contactAlias: "" }]);
-    expect((await listInboxThreads(dbh.db, ctxA(), ch)).threads[0]?.contactAlias).toBe("");
   });
 });

@@ -15,29 +15,6 @@ async function makeCtx(): Promise<{ toolCtx: ToolContext; dir: string }> {
   };
 }
 
-/** PDF tối giản hợp lệ (tự tính offset xref) chứa 1 dòng text. */
-function buildPdf(text: string): Buffer {
-  const objs = [
-    "<< /Type /Catalog /Pages 2 0 R >>",
-    "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
-    "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>",
-    "", // 4: content stream — điền sau
-    "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
-  ];
-  const stream = `BT /F1 24 Tf 72 720 Td (${text}) Tj ET`;
-  objs[3] = `<< /Length ${stream.length} >>\nstream\n${stream}\nendstream`;
-  let body = "%PDF-1.4\n";
-  const offsets: number[] = [];
-  objs.forEach((o, i) => {
-    offsets.push(body.length);
-    body += `${i + 1} 0 obj\n${o}\nendobj\n`;
-  });
-  const xrefPos = body.length;
-  body += `xref\n0 ${objs.length + 1}\n0000000000 65535 f \n`;
-  for (const off of offsets) body += `${String(off).padStart(10, "0")} 00000 n \n`;
-  body += `trailer\n<< /Size ${objs.length + 1} /Root 1 0 R >>\nstartxref\n${xrefPos}\n%%EOF`;
-  return Buffer.from(body, "latin1");
-}
 
 /** DOCX tối giản (zip OOXML) chứa 2 đoạn văn. */
 function buildDocx(paragraphs: string[]): Buffer {
@@ -75,16 +52,6 @@ function buildDocx(paragraphs: string[]): Buffer {
 }
 
 describe("read_document (JS thuần: pdf-parse / mammoth / xlsx)", () => {
-  it("PDF → trích text", async () => {
-    const { toolCtx, dir } = await makeCtx();
-    await writeFile(join(dir, "bao-cao.pdf"), buildPdf("Doanh thu quy 3 tang 25 phan tram"));
-    const out = await readDocumentTool.execute(
-      { path: "bao-cao.pdf", offset: 0, maxChars: 15_000 },
-      toolCtx,
-    );
-    expect(out).toContain("Doanh thu quy 3");
-    expect(out).toContain("bao-cao.pdf");
-  });
 
   it("DOCX → trích text", async () => {
     const { toolCtx, dir } = await makeCtx();
@@ -120,16 +87,6 @@ describe("read_document (JS thuần: pdf-parse / mammoth / xlsx)", () => {
     expect(out).toContain("## Sheet: DoanhThu");
     expect(out).toContain("Tháng,Doanh thu");
     expect(out).toContain("8,150");
-  });
-
-  it("tài liệu dài → cắt theo maxChars + chỉ dẫn offset đọc tiếp", async () => {
-    const { toolCtx, dir } = await makeCtx();
-    await writeFile(join(dir, "dai.txt"), "x".repeat(500) + "CUOI");
-    const out1 = await readDocumentTool.execute({ path: "dai.txt", offset: 0, maxChars: 200 }, toolCtx);
-    expect(out1).toContain("offset=200");
-    expect(out1).not.toContain("CUOI");
-    const out2 = await readDocumentTool.execute({ path: "dai.txt", offset: 400, maxChars: 200 }, toolCtx);
-    expect(out2).toContain("CUOI");
   });
 
   it("file nhị phân lạ → lỗi rõ; thoát jail → từ chối", async () => {

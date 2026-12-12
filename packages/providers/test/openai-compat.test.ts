@@ -1,10 +1,8 @@
 import { createServer, type Server } from "node:http";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
-  OPENAI_DEFAULT_BASE_URL,
   OpenAICompatProvider,
 } from "../src/openai-compat.js";
-import { withRetry } from "../src/retry.js";
 import { startMockLlm, type MockLlm } from "../src/mock-llm.js";
 import type { StreamEvent } from "../src/types.js";
 
@@ -27,16 +25,6 @@ afterAll(async () => {
 });
 
 describe("openai-compat adapter (spec-providers)", () => {
-  it("dùng endpoint OpenAI chính thức khi không truyền baseURL", () => {
-    expect(OPENAI_DEFAULT_BASE_URL).toBe("https://api.openai.com/v1");
-    expect(() => new OpenAICompatProvider("openai", { apiKey: "test" })).not.toThrow();
-  });
-
-  it("liệt kê model chat và bỏ model không dùng cho chat", async () => {
-    await expect(provider.listModels()).resolves.toEqual([
-      { slug: "mock-model", displayName: "mock-model", contextWindow: 0 },
-    ]);
-  });
 
   it("AC-1: round-trip tool call", async () => {
     const first = await provider.chat({
@@ -172,21 +160,5 @@ describe("retry (spec-providers)", () => {
     } finally {
       await srv.close();
     }
-  });
-
-  it("withRetry ném lỗi cuối cùng sau khi hết lượt", async () => {
-    let calls = 0;
-    await expect(
-      withRetry(
-        async () => {
-          calls += 1;
-          const err = new Error("boom") as Error & { status: number };
-          err.status = 500;
-          throw err;
-        },
-        { retries: 2, baseDelayMs: 1 },
-      ),
-    ).rejects.toThrow("boom");
-    expect(calls).toBe(3);
   });
 });

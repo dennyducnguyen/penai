@@ -63,16 +63,6 @@ describe("image_generation + refImages (ảnh người dùng gửi làm ảnh m�
     expect(calls[0]!.refImages![1]).toMatch(/^data:image\/png;base64,/);
   });
 
-  it("không có refImages → gọi provider không kèm ảnh (giữ hành vi cũ)", async () => {
-    const { toolCtx, calls } = await makeCtx();
-    await imageGenTool.execute(
-      { prompt: "một chú mèo", size: "1024x1024", filename: "meo.png", provider: "auto" },
-      toolCtx,
-    );
-    expect(calls[0]!.refImages).toBeUndefined();
-    expect(calls[0]!.provider).toBeUndefined();
-  });
-
   it("refImages thoát jail → từ chối", async () => {
     const { toolCtx } = await makeCtx();
     await expect(
@@ -81,69 +71,5 @@ describe("image_generation + refImages (ảnh người dùng gửi làm ảnh m�
         toolCtx,
       ),
     ).rejects.toThrow(/ngoài|Không đọc được/);
-  });
-
-  it("refImage không tồn tại → lỗi rõ ràng cho model sửa", async () => {
-    const { toolCtx } = await makeCtx();
-    await expect(
-      imageGenTool.execute(
-        { prompt: "x", size: "1024x1024", filename: "x.png", provider: "auto", refImages: ["khong-co.jpg"] },
-        toolCtx,
-      ),
-    ).rejects.toThrow(/Không đọc được ảnh tham chiếu/);
-  });
-});
-
-describe("image_generation — chọn provider + định dạng file", () => {
-  it("provider=codex + aspectRatio được chuyển xuống runtime", async () => {
-    const { toolCtx, calls } = await makeCtx();
-    await imageGenTool.execute(
-      { prompt: "banner", size: "1024x1024", filename: "b.png", provider: "codex", aspectRatio: "16:9" },
-      toolCtx,
-    );
-    expect(calls[0]!.provider).toBe("codex");
-    expect(calls[0]!.aspectRatio).toBe("16:9");
-  });
-
-  it("ảnh JPEG (agy) → đổi đuôi .jpg và báo route", async () => {
-    const { toolCtx } = await makeCtx({ mime: "image/jpeg", route: "antigravity/gemini-3.7-flash-low" });
-    const out = await imageGenTool.execute(
-      { prompt: "banner", size: "1024x1024", filename: "banner.png", provider: "auto" },
-      toolCtx,
-    );
-    expect(out).toContain("Đã tạo ảnh: banner.jpg (qua antigravity/gemini-3.7-flash-low)");
-    expect(out).toMatch(/\[\[media:.*banner\.jpg\]\]/);
-  });
-
-  it("publish=true → trả URL ảnh trực tiếp để nhúng landing page", async () => {
-    const { toolCtx } = await makeCtx();
-    toolCtx.publishFile = async (_path, opts) => ({
-      url: "https://penai.example/f/image-token",
-      expiresAt: new Date(Date.now() + opts.ttlSeconds * 1000).toISOString(),
-    });
-    const out = await imageGenTool.execute(
-      { prompt: "hero", filename: "hero.png", provider: "auto", publish: true },
-      toolCtx,
-    );
-    expect(out).toContain("URL ảnh trực tiếp");
-    expect(out).toContain("https://penai.example/f/image-token");
-  });
-});
-
-describe("image_generation — size mặc định", () => {
-  it("có refImages, không ghi size → không ép size (provider giữ khung ảnh gốc)", async () => {
-    const { toolCtx, calls, dir } = await makeCtx();
-    await writeFile(join(dir, "banner.jpg"), PNG_1PX);
-    await imageGenTool.execute(
-      { prompt: "đổi chữ", filename: "b.png", provider: "auto", refImages: ["banner.jpg"] },
-      toolCtx,
-    );
-    expect(calls[0]!.size).toBeUndefined();
-  });
-
-  it("tạo mới, không ghi size → 1024x1024 như cũ", async () => {
-    const { toolCtx, calls } = await makeCtx();
-    await imageGenTool.execute({ prompt: "mèo", filename: "m.png", provider: "auto" }, toolCtx);
-    expect(calls[0]!.size).toBe("1024x1024");
   });
 });

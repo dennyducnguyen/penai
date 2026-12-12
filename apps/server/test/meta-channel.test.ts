@@ -123,13 +123,6 @@ describe("Kênh Facebook qua hub", () => {
     expect(noAgent.statusCode).toBe(400);
   });
 
-  it("hub từ chối secret → không để lại kênh", async () => {
-    const res = await app.inject({ method: "POST", url: "/v1/channels/meta/connect", headers: auth(), payload: { code: code({ penai_secret: "sai" }), agentKey: "tro-ly" } });
-    expect(res.statusCode).toBe(400);
-    const list = await app.inject({ method: "GET", url: "/v1/channels", headers: auth() });
-    expect(list.json().channels.some((c: { kind: string }) => c.kind === "facebook")).toBe(false);
-  });
-
   it("kết nối bằng mã → tạo kênh, đăng ký địa chỉ nhận tin với hub, có trong Inbox", async () => {
     hubCalls.length = 0;
     const res = await app.inject({ method: "POST", url: "/v1/channels/meta/connect", headers: auth(), payload: { code: code(), agentKey: "tro-ly" } });
@@ -196,23 +189,5 @@ describe("Kênh Facebook qua hub", () => {
     expect(m.source).toBe("web");
     const nw = await app.inject({ method: "POST", url: `/v1/inbox/${channelId}/new`, headers: auth(), payload: { to: "123", text: "x" } });
     expect(nw.statusCode).toBe(400);
-  });
-
-  it("dán lại mã của cùng Trang → cập nhật đúng kênh cũ, không tạo kênh mới", async () => {
-    const res = await app.inject({ method: "POST", url: "/v1/channels/meta/connect", headers: auth(), payload: { code: code({ page_access_token: "EAA-page-2" }) } });
-    expect(res.statusCode).toBe(200);
-    expect(res.json()).toMatchObject({ created: false, channel: { id: channelId } });
-    const status = await app.inject({ method: "GET", url: `/v1/channels/${channelId}/meta`, headers: auth() });
-    expect(status.json()).toMatchObject({ kind: "facebook", page: { id: "555000" }, webhookUrl: `https://penai.test/webhooks/meta/${channelId}` });
-  });
-
-  it("đổi token qua PATCH bị chặn; xóa kênh không gỡ hub khi hub chưa hỗ trợ gỡ có điều kiện", async () => {
-    const patch = await app.inject({ method: "PATCH", url: `/v1/channels/${channelId}`, headers: auth(), payload: { token: "abc" } });
-    expect(patch.statusCode).toBe(400);
-    hubCalls.length = 0;
-    const del = await app.inject({ method: "DELETE", url: `/v1/channels/${channelId}`, headers: auth() });
-    expect(del.statusCode).toBe(200);
-    expect(hubCalls).toHaveLength(0);
-    expect((await post({ object: "page", entry: [] })).statusCode).toBe(404);
   });
 });

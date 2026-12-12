@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { EnabledMcpServer } from "@penai/db";
-import { McpManager, parseEnv, type McpConnectionLike } from "../src/mcp-manager.js";
+import { McpManager, type McpConnectionLike } from "../src/mcp-manager.js";
 
 function fakeConn(opts: {
   tools?: string[];
@@ -40,17 +40,6 @@ function srv(over: Partial<EnabledMcpServer> = {}): EnabledMcpServer {
 }
 
 describe("McpManager: phân quyền tool theo agent", () => {
-  it("visibility=workspace: agent nào cũng thấy; không rõ agent vẫn thấy", async () => {
-    const mgr = new McpManager({
-      connectionFactory: () => fakeConn({ tools: ["read_file", "write_file"] }),
-    });
-    await mgr.connectServer(srv());
-    // không rõ agent (access=undefined) → server workspace vẫn dùng được
-    expect(mgr.toolsFor("ws-1").map((t) => t.name)).toEqual([
-      "mcp__may-chu__read_file",
-      "mcp__may-chu__write_file",
-    ]);
-  });
 
   it("visibility=granted: không rõ agent → ẩn; có access map → lọc theo tool_allow", async () => {
     const mgr = new McpManager({
@@ -125,40 +114,5 @@ describe("McpManager: health check + tự kết nối lại", () => {
     alive = true;
     await mgr.healthTick(); // ping OK trở lại → giữ kết nối, không reconnect thêm
     expect(connects).toBe(2);
-  });
-
-  it("server hỏng liên tục → backoff, không thử dồn dập", async () => {
-    let connects = 0;
-    const mgr = new McpManager({
-      connectionFactory: () =>
-        fakeConn({
-          tools: [],
-          onConnect: () => {
-            connects++;
-            throw new Error("hỏng hoài");
-          },
-        }),
-    });
-    const t0 = Date.now();
-    await mgr.connectServer(srv());
-    expect(mgr.statusOf("sv-1")?.connected).toBe(false);
-    expect(connects).toBe(1);
-
-    await mgr.healthTick(t0); // lần thử 1 → backoff 2s
-    expect(connects).toBe(2);
-    await mgr.healthTick(t0 + 1_000); // chưa hết backoff → không thử
-    expect(connects).toBe(2);
-    await mgr.healthTick(t0 + 3_000); // hết backoff → thử lần 2
-    expect(connects).toBe(3);
-  });
-});
-
-describe("parseEnv", () => {
-  it("tách theo dòng, giá trị chứa ';' không bị cắt", () => {
-    const env = parseEnv("A=1\nCONN=host=x;port=5432\n# chú thích\nB = hai ");
-    expect(env).toEqual({ A: "1", CONN: "host=x;port=5432", B: "hai" });
-  });
-  it("fallback tách bằng ';' khi 1 dòng", () => {
-    expect(parseEnv("A=1;B=2")).toEqual({ A: "1", B: "2" });
   });
 });

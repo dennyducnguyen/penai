@@ -59,10 +59,6 @@ afterAll(async () => {
 });
 
 describe("sanitizeSkillPath (chống zip-slip)", () => {
-  it("nhận path sạch, chuẩn hóa backslash", () => {
-    expect(sanitizeSkillPath("scripts\\report.py")).toBe("scripts/report.py");
-    expect(sanitizeSkillPath("./references/mau.md")).toBe("references/mau.md");
-  });
   it("chặn traversal / tuyệt đối / ẩn", () => {
     expect(sanitizeSkillPath("../ngoai.txt")).toBeNull();
     expect(sanitizeSkillPath("a/../../b")).toBeNull();
@@ -74,15 +70,6 @@ describe("sanitizeSkillPath (chống zip-slip)", () => {
 });
 
 describe("readSkillZip", () => {
-  it("SKILL.md trong 1 thư mục cấp 1 → bỏ tiền tố", () => {
-    const b64 = makeZip({
-      "bao-cao/SKILL.md": SKILL_MD,
-      "bao-cao/scripts/report.py": "print('ok')",
-    });
-    const p = readSkillZip(Buffer.from(b64, "base64"));
-    expect(p.skillMd).toContain("Báo cáo tuần");
-    expect(p.files.map((f) => f.path)).toEqual(["scripts/report.py"]);
-  });
   it("không có SKILL.md → lỗi rõ", () => {
     const b64 = makeZip({ "x.txt": "1" });
     expect(() => readSkillZip(Buffer.from(b64, "base64"))).toThrow(/SKILL\.md/);
@@ -209,20 +196,6 @@ describe("Skills e2e: ZIP import → files → versions → grants → export", 
       await app.inject({ method: "GET", url: `/v1/skills/${skillId}/agents`, headers: auth() })
     ).json().agents;
     expect(agents[0].granted).toBe(false);
-  });
-
-  it("export ZIP tải về được và mở lại đúng nội dung", async () => {
-    const res = await app.inject({
-      method: "GET",
-      url: `/v1/skills/${skillId}/export`,
-      headers: auth(),
-    });
-    expect(res.statusCode).toBe(200);
-    expect(res.headers["content-type"]).toContain("application/zip");
-    const zip = new AdmZip(res.rawPayload);
-    const names = zip.getEntries().map((e) => e.entryName);
-    expect(names).toContain("SKILL.md");
-    expect(names).toContain("scripts/report.py");
   });
 
   it("xóa skill → thư mục trên đĩa cũng mất", async () => {

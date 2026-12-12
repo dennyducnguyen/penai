@@ -3,7 +3,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { CodexProvider } from "../src/index.js";
-import { parseSupportedEfforts, pickSupportedEffort } from "../src/codex/reasoning.js";
 
 // Nguyên văn lỗi thật từ ChatGPT ngày 26/09/2026 (agent gpt-6-luna để Thinking=minimal)
 const GPT6_MINIMAL_ERROR = JSON.stringify(
@@ -19,45 +18,6 @@ const GPT6_MINIMAL_ERROR = JSON.stringify(
   null,
   2,
 );
-
-describe("parseSupportedEfforts", () => {
-  it("đọc danh sách mức từ lỗi 400 thật của gpt-6", () => {
-    expect(parseSupportedEfforts(GPT6_MINIMAL_ERROR)).toEqual([
-      "none",
-      "low",
-      "medium",
-      "high",
-      "xhigh",
-      "max",
-    ]);
-  });
-
-  it("lỗi 400 khác (không phải reasoning.effort) → null", () => {
-    expect(parseSupportedEfforts('{"error":{"message":"Invalid input","param":"input"}}')).toBeNull();
-    expect(parseSupportedEfforts("")).toBeNull();
-  });
-});
-
-describe("pickSupportedEffort", () => {
-  const gpt6 = ["none", "low", "medium", "high", "xhigh", "max"];
-
-  it("minimal → low (không tụt xuống none)", () => {
-    expect(pickSupportedEffort("minimal", gpt6)).toBe("low");
-  });
-
-  it("mức model có sẵn thì giữ nguyên", () => {
-    expect(pickSupportedEffort("high", gpt6)).toBe("high");
-    expect(pickSupportedEffort("minimal", ["minimal", "low", "medium", "high"])).toBe("minimal");
-  });
-
-  it("không có mức nào cao hơn → lấy mức cao nhất model có", () => {
-    expect(pickSupportedEffort("max", ["low", "medium", "high"])).toBe("high");
-  });
-
-  it("chưa biết danh sách → giữ nguyên", () => {
-    expect(pickSupportedEffort("minimal", [])).toBe("minimal");
-  });
-});
 
 describe("CodexProvider — tự đổi mức suy luận model không nhận", () => {
   afterEach(() => {

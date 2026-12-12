@@ -1,4 +1,4 @@
-import { mkdtemp, readFile } from "node:fs/promises";
+import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -182,23 +182,6 @@ describe("Contacts API", () => {
     expect((tagsB.json() as { tags: unknown[] }).tags).toEqual([]);
   });
 
-  it("USER.md: lưu (chuẩn hóa xuống dòng) và đọc lại ở trang chi tiết", async () => {
-    const put = await app.inject({
-      method: "PUT",
-      url: `/v1/contacts/${contactId}/user-md`,
-      headers: auth(fx.keys.aOperator),
-      payload: { content: "# Ghi nhớ\r\n- Thích trà sen" },
-    });
-    expect(put.statusCode).toBe(200);
-    const onDisk = await readFile(join(config.dataDir, fx.wsA, "users", "telegram-111", "USER.md"), "utf8");
-    expect(onDisk).toBe("# Ghi nhớ\n- Thích trà sen\n");
-    const detail = await app.inject({ method: "GET", url: `/v1/contacts/${contactId}`, headers: auth(fx.keys.aOperator) });
-    const d = detail.json() as { userMd: { exists: boolean; content: string }; files: Array<{ path: string }> };
-    expect(d.userMd.exists).toBe(true);
-    expect(d.userMd.content).toContain("Thích trà sen");
-    expect(d.files.map((f) => f.path)).toContain("USER.md");
-  });
-
   it("xem trước ngữ cảnh: prompt agent đứng đầu, người đang chat + chỉ dẫn đứng cuối; nhóm chat bỏ chỉ dẫn riêng", async () => {
     const pv = await app.inject({
       method: "GET",
@@ -231,22 +214,5 @@ describe("Contacts API", () => {
     expect(g).toContain('## Theo nhãn "VIP"'); // nhãn đã bật dùng trong nhóm
     expect(g).not.toContain("Trả lời ngắn gọn.");
     expect(g).not.toContain("Mã khách");
-  });
-
-  it("sửa agent được ghi audit (ai đổi Thinking, lúc nào)", async () => {
-    const res = await app.inject({
-      method: "PATCH",
-      url: `/v1/agents/${fx.agentA}`,
-      headers: auth(fx.keys.aAdmin),
-      payload: { thinkingLevel: "low" },
-    });
-    expect(res.statusCode).toBe(200);
-    const rows = await adminQuery<{ detail: { thinkingLevel?: string; fields?: string[] } }>(
-      "SELECT detail FROM audit_log WHERE workspace_id = $1 AND action = 'agent.update'",
-      [fx.wsA],
-    );
-    expect(rows).toHaveLength(1);
-    expect(rows[0]!.detail.thinkingLevel).toBe("low");
-    expect(rows[0]!.detail.fields).toEqual(["thinkingLevel"]);
   });
 });

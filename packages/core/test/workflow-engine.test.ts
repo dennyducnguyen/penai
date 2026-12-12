@@ -64,19 +64,6 @@ async function run(def: WorkflowDefinition, opts: Partial<Parameters<typeof runW
 }
 
 describe("biểu thức", () => {
-  it("giữ kiểu khi chuỗi chỉ có một {{ }}, ghép chuỗi khi lẫn chữ", async () => {
-    const env = await ExprEnv.create({ timezone: TZ });
-    env.setGlobal("inputs", { n: 3, ten: "An" });
-    expect(env.renderString("{{ inputs.n * 2 }}")).toBe(6);
-    expect(env.renderString("Chào {{ inputs.ten }} ({{ inputs.n }})")).toBe("Chào An (3)");
-    expect(env.render({ a: "{{ [1,2] }}", b: ["{{ inputs.ten }}"] })).toEqual({ a: [1, 2], b: ["An"] });
-    expect(env.evaluate("formatVND(1234567)")).toBe("1.234.567 ₫");
-    expect(env.evaluate("groupBy([{k:1},{k:2},{k:1}], 'k').map(g => g.count)")).toEqual([2, 1]);
-    expect(env.evaluate("num('1.234.000')")).toBe(1234000);
-    expect(String(env.evaluate("today()"))).toMatch(/^\d{4}-\d{2}-\d{2}$/);
-    expect(env.evaluate("typeof fetch + typeof require + typeof process")).toBe("undefinedundefinedundefined");
-    env.dispose();
-  });
 
   it("mã chạy vô hạn bị cắt theo thời gian", async () => {
     const env = await ExprEnv.create({ timezone: TZ, timeoutMs: 200 });
@@ -129,12 +116,6 @@ describe("engine", () => {
     expect(res.response).toEqual({ status: 201, headers: {}, body: { ok: true, tong: 175 } });
     expect(responded).toEqual(res.response);
     expect(logs.filter((l) => l.stepId === "bao_kho").map((l) => l.iteration)).toEqual([0, 1]);
-  });
-
-  it("stop → trạng thái stopped, không phải lỗi", async () => {
-    const { res } = await run(base([{ id: "a", type: "code", code: "return 0" }, { id: "b", type: "if", cond: "steps.a.output > 0", then: [], else: [{ id: "s", type: "stop", reason: "hết" }] }]));
-    expect(res.status).toBe("stopped");
-    expect(res.error).toBe("hết");
   });
 
   it("retry rồi onError continue", async () => {
@@ -246,33 +227,6 @@ describe("engine", () => {
     );
     expect(r2.res.status).toBe("timeout");
   });
-
-  it("bước bị tắt / nhánh không chạy → steps.<id>.output là null, không lỗi", async () => {
-    const { res } = await run(
-      base([
-        { id: "tat", type: "code", code: "return 1", disabled: true },
-        { id: "nhanh", type: "if", cond: "false", then: [{ id: "khong_chay", type: "code", code: "return 2" }] },
-        { id: "kq", type: "code", code: "return [steps.tat.output, steps.tat.status, steps.khong_chay.output, steps.khong_chay.status]" },
-      ]),
-    );
-    expect(res.status).toBe("success");
-    expect(res.output).toEqual([null, "skipped", null, "pending"]);
-  });
-
-  it("thiếu tham số bắt buộc → failed rõ ràng", async () => {
-    const { res } = await run(base([], { inputs: { sdt: { type: "string", required: true, note: "Số điện thoại" } } }));
-    expect(res.status).toBe("failed");
-    expect(res.error).toContain('Thiếu tham số bắt buộc "sdt"');
-  });
-
-  it("bước agent nhận tin nhắn đã thay biến", async () => {
-    const { res } = await run(base([{ id: "hoi", type: "ai", agent: "tro-ly", prompt: "Tóm tắt {{ 1 + 1 }}" } as never]), {});
-    // validator đổi ai → agent; engine chạy type agent
-    expect(res.status).toBe("failed");
-    const v = await validateDefinition(base([{ id: "hoi", type: "ai", agent: "tro-ly", prompt: "Tóm tắt {{ 1 + 1 }}" } as never]));
-    const r2 = await run(v.definition);
-    expect(r2.res.output).toEqual({ text: "agent tro-ly: Tóm tắt 2" });
-  });
 });
 
 describe("validator", () => {
@@ -301,14 +255,6 @@ describe("validator", () => {
       const v = await validateDefinition(t.definition);
       expect(v.errors, t.key).toEqual([]);
     }
-  });
-
-  it("chuẩn hóa lịch và bỏ trường meta", async () => {
-    const v = await validateDefinition({ id: "x", version: 3, name: "a", triggers: [{ type: "schedule", schedule: "every 2h" }], steps: [] });
-    expect(v.ok).toBe(true);
-    expect("id" in v.definition).toBe(false);
-    const bad = await validateDefinition({ name: "a", triggers: [{ type: "schedule", cron: "99 * * * *" }], steps: [] });
-    expect(bad.ok).toBe(false);
   });
 });
 

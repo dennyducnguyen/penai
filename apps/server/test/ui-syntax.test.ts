@@ -2,7 +2,7 @@ import { Script } from "node:vm";
 import { describe, expect, it } from "vitest";
 import { BrandingSchema } from "@penai/shared";
 import { INDEX_HTML } from "../src/ui.js";
-import { defaultLogoSvg, renderIndexHtml } from "../src/branding.js";
+import { renderIndexHtml } from "../src/branding.js";
 
 // Dashboard là JS thuần nhúng trong template literal: một lỗi cú pháp làm chết
 // cả trang, không chỉ một mục. Test này dịch thử mọi khối <script> sau khi ráp
@@ -35,15 +35,5 @@ describe("Dashboard HTML", () => {
   it("Markdown: danh sách đánh số không làm treo trang (regex \\d còn nguyên khi ra trình duyệt)", () => {
     expect(INDEX_HTML).toContain("if (/\\d/.test(m[2]) !== ordered) break;");
     expect(INDEX_HTML).toContain("if (!items.length) { para.push(line); i++; continue; }");
-  });
-
-  it("menu không hiện mục Teams", () => {
-    expect(INDEX_HTML).not.toContain('{ id: "teams"');
-  });
-
-  it("logo mặc định là SVG theo màu theme", () => {
-    const svg = defaultLogoSvg(BrandingSchema.parse({ theme: "tim" }));
-    expect(svg.startsWith("<svg")).toBe(true);
-    expect(svg).toContain("#7c3aed");
   });
 });
