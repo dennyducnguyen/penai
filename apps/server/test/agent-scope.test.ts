@@ -144,9 +144,9 @@ describe("Vận hành chỉ agent được chọn", () => {
 
   it("quy trình: chỉ thấy quy trình của agent mình; sửa xong thành người đứng tên; lúc chạy không ra ngoài phạm vi", async () => {
     const mk = (d: unknown, agentIds: string[]) => call(admin, "POST", "/v1/workflows", { definition: d, agentIds }).then((r) => r.body.workflow.id as string);
-    const other = await mk(def([{ id: "a", type: "set", vars: { x: 1 } }], "Của agent hai"), [agent2]);
+    const other = await mk(def([{ id: "a", type: "set", values: { x: 1 } }], "Của agent hai"), [agent2]);
     const mine = await mk(def([{ id: "doc", type: "db", sql: "SELECT * FROM rieng_hai" }], "Của agent một"), [fx.agentA]);
-    const shared = await mk(def([{ id: "a", type: "set", vars: { x: 1 } }], "Dùng chung"), [fx.agentA, agent2]);
+    const shared = await mk(def([{ id: "a", type: "set", values: { x: 1 } }], "Dùng chung"), [fx.agentA, agent2]);
 
     const list = await call(op, "GET", "/v1/workflows");
     expect(list.body.workflows.map((w: Json) => [w.id, w.canManage]).sort()).toEqual([[mine, true], [shared, false]].sort());
@@ -157,7 +157,7 @@ describe("Vận hành chỉ agent được chọn", () => {
     // Quản trị viên đứng tên: chạy được; người bị giới hạn lưu SQL ngoài phạm vi: bị chặn
     const bad = await call(op, "PUT", `/v1/workflows/${mine}`, { definition: def([{ id: "doc", type: "db", sql: "SELECT id FROM rieng_hai" }]) });
     expect(bad.status).toBe(400);
-    const draft = await call(op, "POST", `/v1/workflows/${mine}/test`, { definition: def([{ id: "doc", type: "db", sql: "SELECT * FROM {{ 'rieng_hai' }}" }]) });
+    const draft = await call(op, "POST", `/v1/workflows/${mine}/test`, { definition: def([{ id: "doc", type: "db", sql: "SELECT * FROM rieng_hai" }]) });
     expect(draft.body.run?.status ?? "failed").toBe("failed");
 
     const ok = await call(op, "PUT", `/v1/workflows/${mine}`, { definition: def([{ id: "doc", type: "db", sql: "SELECT * FROM cua_mot" }]) });
@@ -167,8 +167,8 @@ describe("Vận hành chỉ agent được chọn", () => {
     expect(run.body.run.status).toBe("success");
 
     expect((await call(op, "POST", "/v1/workflows", { definition: def([{ id: "ai", type: "agent", agent: "agent-hai", message: "hi" }]) })).status).toBe(400);
-    expect((await call(op, "POST", "/v1/workflows", { definition: def([{ id: "a", type: "set", vars: { x: 1 } }]), agentIds: [agent2] })).status).toBe(403);
-    const created = await call(op, "POST", "/v1/workflows", { definition: def([{ id: "a", type: "set", vars: { x: 1 } }], "Tôi tạo") });
+    expect((await call(op, "POST", "/v1/workflows", { definition: def([{ id: "a", type: "set", values: { x: 1 } }]), agentIds: [agent2] })).status).toBe(403);
+    const created = await call(op, "POST", "/v1/workflows", { definition: def([{ id: "a", type: "set", values: { x: 1 } }], "Tôi tạo") });
     expect(created.body.workflow.agentIds).toEqual([fx.agentA]);
   });
 

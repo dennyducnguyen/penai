@@ -13,6 +13,7 @@ vi.mock("@penai/db", async (original) => ({
   getMcpOauthToken: async () => ({ kind: "access", grantId: "grant", expiresAt: new Date(Date.now() + 60000), scopes: state.scopes }),
   getMcpOauthGrant: async () => ({ id: "grant", clientId: "client", userId: "user", workspaceId: "workspace", passwordVersion: "1" }),
   lookupMcpGrantPrincipal: async () => ({ isActive: true, passwordVersion: "1", role: "ws_admin" }),
+  loadMemberContext: async () => ({ workspaceId: "workspace", userId: "user", role: "ws_admin" }),
   touchMcpOauthGrant: async () => {},
   listChannels: async () => [{ id: state.channel, kind: "zalo_personal", name: "Test", config: {} }],
   getInboxThread: async () => null,
