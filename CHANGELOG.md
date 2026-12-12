@@ -4,6 +4,24 @@
 (tăng số LỚN khi có thay đổi phải làm thêm bước thủ công lúc nâng cấp; số VỪA khi thêm tính năng;
 số NHỎ khi sửa lỗi).
 
+## 1.26.0 — 2026-12-13
+
+**Vận hành theo agent được chọn**
+
+- Người dùng → Vai trò **Vận hành** có thêm **Phạm vi agent**: *Tất cả agent* (như trước nay) hoặc *Chỉ agent được chọn* — tick agent nào thì chỉ thấy và quản lý agent đó. Thêm ô **Được sửa cấu hình agent** (prompt, model, skill, lịch hẹn).
+- Trong phạm vi được giao, người Vận hành quản lý: cấu hình agent, skill, lịch hẹn, trí nhớ, thư viện file (thêm, sửa, xóa), quy trình, bảng dữ liệu, khóa bí mật, contact và Inbox của kênh gắn agent đó. Thứ dùng chung với agent khác chỉ xem. Giới hạn áp dụng cả khi họ chat với agent, khi quy trình của họ chạy và khi nối AI bên ngoài qua MCP.
+- **Skill — Tạo bản riêng**: chép một skill dùng chung thành bản riêng cho một agent để sửa mà không ảnh hưởng agent khác.
+- **Quy trình, bảng dữ liệu, khóa bí mật có mục "Thuộc agent"**. Trang Quy trình có nút **Gắn agent theo gợi ý** để Quản trị gắn một lượt cho quy trình cũ.
+- Khóa, gỡ hoặc đổi quyền một người đang sở hữu quy trình: Dashboard liệt kê các quy trình đó và cho chuyển người sở hữu ngay.
+
+**Agent làm được việc dài hơn, dùng nhiều MCP hơn**
+
+- **Số vòng lặp tối đa nâng lên 100**; agent mới mặc định 50. Agent đang có giữ nguyên số đã đặt.
+- **Không giới hạn số tool MCP**: khi agent được cấp nhiều MCP / nhiều tool, agent xem danh sách MCP trước, chọn MCP phù hợp rồi mới mở danh sách tool của MCP đó để gọi — bớt tốn token và chọn đúng tool hơn. Trang MCP có thêm **Mô tả** (MCP dùng để làm gì) và **tool ghim** (luôn nạp sẵn). Ít tool thì vẫn nạp thẳng như cũ.
+- Lượt chạy dài tự thu gọn kết quả tool cũ để không vượt giới hạn ngữ cảnh của mô hình; agent lặp lại y hệt một lệnh nhiều lần được nhắc đổi cách làm.
+
+Hướng dẫn: [docs/dang-nhap-nguoi-dung.md](docs/dang-nhap-nguoi-dung.md). Cập nhật: `sudo penai update`. Có migration 0041 (chỉ thêm cột và bảng). Tài khoản Vận hành đang có giữ phạm vi "Tất cả agent"; muốn họ tạo/sửa lịch hẹn, skill, cấu hình agent thì Quản trị bật ô "Được sửa cấu hình agent".
+
 ## 1.25.0 — 2026-12-06
 
 - **Đọc lịch sử chat qua API, lọc theo agent và khoảng thời gian**: `GET /v1/sessions` nhận thêm `agent` (key hoặc id), `from`, `to` (ngày `YYYY-MM-DD` theo múi giờ doanh nghiệp, `to` tính trọn ngày; hoặc mốc giờ ISO), `limit`, `offset` — trả về tổng số phiên, trang kế, số tin nhắn, giờ tin đầu/cuối và kênh chat của từng phiên. Không kèm tham số thì vẫn trả như cũ.
