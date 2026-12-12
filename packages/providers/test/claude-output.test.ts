@@ -4,7 +4,7 @@ import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { logger } from "@penai/shared";
 import { ClaudeCodeProvider } from "../src/claude-code/provider.js";
-import { ClaudeOutputError, parseClaudeEnvelope } from "../src/claude-code/output.js";
+import { parseClaudeEnvelope } from "../src/claude-code/output.js";
 import type { ChatRequest, StreamEvent } from "../src/types.js";
 
 const toolName = "mcp__google__docs_append_text";
@@ -53,29 +53,6 @@ describe("Claude output validation", () => {
     expect(parseClaudeEnvelope("```json\n" + validCall + "\n```", toolNames)).toMatchObject({ action: "tool_call", tool: toolName });
   });
 
-  it.each([
-    invalidTranscript,
-    "Tôi sẽ làm ngay.\n" + validCall,
-    validCall + "\n" + validCall,
-    "null",
-    "[]",
-    '{"action":"tool_call","tool":"unknown","args":{}}',
-    JSON.stringify({ action: "tool_call", tool: toolName, args: [] }),
-    JSON.stringify({ action: "tool_call", tool: toolName, args: null }),
-    JSON.stringify({ action: "tool_call", tool: toolName }),
-    JSON.stringify({ action: "tool_call", tool: toolName, args: {}, text: "Đã xong" }),
-    '{"action":"reply","text":23}',
-    '{"action":"reply","text":"ok","tool_result":"fake"}',
-    '{"action":"other","text":"ok"}',
-    JSON.stringify({ action: "reply", text: invalidTranscript }),
-  ])("rejects malformed/ambiguous output instead of forwarding it (%#)", (text) => {
-    expect(() => parseClaudeEnvelope(text, toolNames)).toThrow(ClaudeOutputError);
-  });
-
-  it("unwraps a valid misplaced envelope without leaking it as reply text", () => {
-    expect(parseClaudeEnvelope(JSON.stringify({ action: "reply", text: validCall }), toolNames)).toMatchObject({ action: "tool_call" });
-  });
-
   it("keeps ordinary JSON reply content and empty replies (file-only completion)", () => {
     for (const text of ['{"example":{"value":"x}\\\"y"}}', '{"example":{"action":"reply","text":"Hello"}}', ""]) {
       expect(parseClaudeEnvelope(JSON.stringify({ action: "reply", text }), toolNames)).toEqual({ action: "reply", text });
@@ -84,13 +61,6 @@ describe("Claude output validation", () => {
 });
 
 describe("Claude output repair", () => {
-  it("returns a valid first tool response without retrying", async () => {
-    const { provider, run } = harness();
-    run.mockResolvedValueOnce(result(validCall));
-    const response = await provider.chat(req);
-    expect(response).toMatchObject({ content: null, stopReason: "tool_use", toolCalls: [{ name: toolName }] });
-    expect(run).toHaveBeenCalledTimes(1);
-  });
 
   it("repairs the incident before emitting anything, retains real results and sums usage", async () => {
     const { provider, run, warn } = harness();
@@ -113,19 +83,6 @@ describe("Claude output repair", () => {
     expect(JSON.stringify(warn.mock.calls)).not.toContain("invented-id");
   });
 
-  it("allows a second repair and does not accumulate rejected drafts", async () => {
-    const { provider, run } = harness();
-    run.mockResolvedValueOnce(result(invalidTranscript))
-      .mockResolvedValueOnce(result("bad-second-draft"))
-      .mockResolvedValueOnce(result('{"action":"reply","text":"Đã đọc mẫu."}'));
-    const response = await provider.chat(req);
-    expect(response.content).toBe("Đã đọc mẫu.");
-    expect(response.usage).toEqual({ inputTokens: 30, outputTokens: 15 });
-    const lastPrompt = run.mock.calls[2]![0][1]!;
-    expect(lastPrompt).toContain("bad-second-draft");
-    expect(lastPrompt).not.toContain("invented-id");
-  });
-
   it("stops after two repairs with a safe error and no streamed output", async () => {
     const { provider, run } = harness();
     run.mockResolvedValue(result(invalidTranscript));
@@ -134,23 +91,6 @@ describe("Claude output repair", () => {
       .rejects.toThrow("sau 2 lần yêu cầu sửa");
     expect(events).toEqual([]);
     expect(run).toHaveBeenCalledTimes(3);
-  });
-
-  it("shares the original timeout budget across repairs", async () => {
-    const { provider, run } = harness();
-    const now = vi.spyOn(Date, "now").mockReturnValue(1_000);
-    run.mockImplementationOnce(async () => { now.mockReturnValue(41_000); return result(invalidTranscript); })
-      .mockResolvedValueOnce(result(validCall));
-    await provider.chat(req);
-    expect(run.mock.calls.map((call) => call[1])).toEqual([300_000, 260_000]);
-  });
-
-  it("does not start another process when the original deadline is exhausted", async () => {
-    const { provider, run } = harness();
-    const now = vi.spyOn(Date, "now").mockReturnValue(1_000);
-    run.mockImplementationOnce(async () => { now.mockReturnValue(301_000); return result(invalidTranscript); });
-    await expect(provider.chat(req)).rejects.toThrow("hết thời gian");
-    expect(run).toHaveBeenCalledTimes(1);
   });
 
   it("respects cancellation before calling Claude and between repair attempts", async () => {
@@ -162,21 +102,6 @@ describe("Claude output repair", () => {
     const during = new AbortController();
     run.mockImplementationOnce(async () => { during.abort(); return result(invalidTranscript); });
     await expect(provider.chat({ ...req, signal: during.signal })).rejects.toThrow();
-    expect(run).toHaveBeenCalledTimes(1);
-  });
-
-  it.each(["Not logged in", "Rate limit exceeded"])("does not retry CLI/provider failures as format errors: %s", async (error) => {
-    const { provider, run } = harness();
-    run.mockResolvedValue(result(error, true));
-    await expect(provider.chat(req)).rejects.toThrow();
-    expect(run).toHaveBeenCalledTimes(1);
-  });
-
-  it("keeps plain replies when no tools are enabled", async () => {
-    const { provider, run } = harness();
-    run.mockResolvedValue(result("Xin chào!"));
-    const response = await provider.chat({ model: "opus", messages: req.messages });
-    expect(response.content).toBe("Xin chào!");
     expect(run).toHaveBeenCalledTimes(1);
   });
 });

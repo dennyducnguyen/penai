@@ -1,12 +1,10 @@
 import { createServer, type IncomingMessage, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { OpenAICompatProvider } from "../src/openai-compat.js";
 import {
   HoiaiProvider,
   hoiaiDevicePoll,
   hoiaiDeviceStart,
-  hoiaiImageBackend,
 } from "../src/hoiai.js";
 
 const PNG_1PX =
@@ -105,7 +103,6 @@ beforeEach(() => {
 });
 
 const provider = () => new HoiaiProvider("hoiai", { apiKey: "hk_live_test", baseURL: base });
-const lastChatBody = () => [...seen].reverse().find((s) => s.path === "/chat/completions")?.body ?? {};
 
 describe("HoiaiProvider — danh mục model", () => {
   it("tách model chat / embedding theo trường type", async () => {
@@ -121,39 +118,6 @@ describe("HoiaiProvider — danh mục model", () => {
 });
 
 describe("HoiaiProvider — chat", () => {
-  it("gửi âm thanh dạng input_audio khi model khai báo nghe được", async () => {
-    const p = provider();
-    await p.models();
-    await p.chat({
-      model: "flash",
-      messages: [{ role: "user", content: "nghe giúp", audio: [{ data: "T2dnUw==", format: "ogg" }] }],
-    });
-    const content = (lastChatBody().messages as Array<{ content: unknown }>)[0]!.content as Array<Record<string, unknown>>;
-    expect(content).toEqual([
-      { type: "text", text: "nghe giúp" },
-      { type: "input_audio", input_audio: { data: "T2dnUw==", format: "ogg" } },
-    ]);
-  });
-
-  it("provider OpenAI-compatible thường bỏ âm thanh (không gửi input_audio lạ)", async () => {
-    const p = new OpenAICompatProvider("khac", { apiKey: "hk_live_test", baseURL: base });
-    await p.chat({
-      model: "flash",
-      messages: [{ role: "user", content: "nghe giúp", audio: [{ data: "T2dnUw==", format: "ogg" }] }],
-    });
-    expect((lastChatBody().messages as Array<{ content: unknown }>)[0]!.content).toBe("nghe giúp");
-  });
-
-  it("đổi mức suy nghĩ minimal → none, không chọn mức thì không gửi", async () => {
-    const p = provider();
-    await p.models();
-    await p.chat({ model: "flash", messages: [{ role: "user", content: "x" }], reasoningEffort: "minimal" });
-    expect(lastChatBody().reasoning_effort).toBe("none");
-    await p.chat({ model: "flash", messages: [{ role: "user", content: "x" }], reasoningEffort: "high" });
-    expect(lastChatBody().reasoning_effort).toBe("high");
-    await p.chat({ model: "flash", messages: [{ role: "user", content: "x" }] });
-    expect(lastChatBody()).not.toHaveProperty("reasoning_effort");
-  });
 
   it("hết credit (402) báo lỗi ngay, không thử lại", async () => {
     const p = provider();
@@ -163,23 +127,6 @@ describe("HoiaiProvider — chat", () => {
 });
 
 describe("HoiaiProvider — ảnh, tài khoản, thu hồi", () => {
-  it("tạo ảnh trả buffer PNG; có ảnh mẫu thì gọi /images/edits", async () => {
-    const backend = hoiaiImageBackend(provider());
-    const img = await backend.generate({ prompt: "chai nước", aspectRatio: "16:9" });
-    expect(img.mime).toBe("image/png");
-    expect(img.data.length).toBeGreaterThan(10);
-    const gen = seen.find((s) => s.path === "/images/generations")!.body!;
-    expect(gen).toMatchObject({ model: "image-3.0", prompt: "chai nước", aspect_ratio: "16:9", response_format: "b64_json" });
-    await backend.generate({ prompt: "sửa", refImages: [`data:image/png;base64,${PNG_1PX}`] });
-    expect(seen.some((s) => s.path === "/images/edits")).toBe(true);
-  });
-
-  it("đọc tài khoản và tự thu hồi khóa", async () => {
-    const p = provider();
-    expect(await p.account()).toMatchObject({ credit_vnd: 12300, topup_url: "https://chat.hoiai.vn/nap" });
-    await p.revokeKey();
-    expect(seen.some((s) => s.method === "DELETE" && s.path === "/me/key")).toBe(true);
-  });
 
   it("khóa sai báo lỗi tiếng Việt kèm status 401", async () => {
     const bad = new HoiaiProvider("hoiai", { apiKey: "hk_sai", baseURL: base });

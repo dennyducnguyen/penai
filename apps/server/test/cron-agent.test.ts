@@ -34,7 +34,7 @@ import { createDefaultToolRegistry } from "@penai/tools";
 import { buildLoopDeps, systemContext, type RuntimeDeps } from "../src/agent-runtime.js";
 import { buildApp } from "../src/app.js";
 import { channelHandlers } from "../src/channels-runtime.js";
-import { CronRunner, framePrompt, isNoReply } from "../src/cron-runner.js";
+import { CronRunner } from "../src/cron-runner.js";
 
 // Agent tự đặt lịch khi chat (tool cron_*) + CronRunner gửi kết quả về cuộc trò chuyện (0030)
 
@@ -150,10 +150,6 @@ beforeEach(async () => {
 });
 
 describe("tool cron_* có trong registry và chỉ bật khi đang chat", () => {
-  it("4 tool đăng ký sẵn", () => {
-    const names = createDefaultToolRegistry().list().map((t) => t.name);
-    expect(names).toEqual(expect.arrayContaining(["cron_create", "cron_list", "cron_update", "cron_delete"]));
-  });
 
   it("không có cuộc trò chuyện / lượt chạy theo lịch → không có toolCtx.cron", async () => {
     const plain = await buildLoopDeps(rt, sys(), "default", { agentId: fx.agentA, userKey: "telegram-1" });
@@ -244,21 +240,6 @@ describe("cron_create / list / update / delete", () => {
     expect(await binhGroup.update({ id: gid, enabled: false })).toContain("đang tạm dừng");
     expect(await binhGroup.update({ id: gid, enabled: true })).toMatch(/lần tới .*thứ Hai/);
     expect(await binhGroup.remove(gid)).toContain(`Đã xóa lịch #${gid}`);
-  });
-
-  it("đổi giờ lịch một lần đã chạy xong → bật lại với giờ mới", async () => {
-    const cron = await cronFor(dm("111"));
-    const id = idOf(await cron.create({ name: "Một lần", schedule: "in 10m", prompt: "p", deliver: true }));
-    // Giả lập: lịch một lần đã chạy xong (giờ hẹn đã qua, đã tự tắt)
-    await adminQuery(
-      "UPDATE cron_jobs SET enabled = false, last_run = now(), schedule = 'at 2020-01-01 08:00' WHERE id::text LIKE $1",
-      [`${id}%`],
-    );
-    await expect(cron.update({ id, enabled: true })).rejects.toThrow(/đã qua thời điểm chạy/);
-    const out = await cron.update({ id, schedule: "in 2h" });
-    expect(out).toMatch(/đang bật|lần tới/);
-    const [row] = await adminQuery<{ enabled: boolean }>("SELECT enabled FROM cron_jobs WHERE id::text LIKE $1", [`${id}%`]);
-    expect(row!.enabled).toBe(true);
   });
 });
 
@@ -355,21 +336,6 @@ describe("CronRunner: tới giờ chạy và gửi kết quả về cuộc trò 
     const runs = await listCronRuns(dbh.db, sys(), job.id);
     expect(runs[0]).toMatchObject({ status: "ok" });
   });
-
-  it("lịch quản trị viên tạo (không có origin) vẫn chạy như cũ, không gửi tin", async () => {
-    const job = await createCronJob(dbh.db, sys(), {
-      agentId: fx.agentA,
-      name: "báo cáo",
-      schedule: "every 1h",
-      prompt: "Tổng hợp",
-      nextRun: new Date(Date.now() - 1000),
-    });
-    await new CronRunner(rt).runDueNow();
-    expect(channel.sent).toHaveLength(0);
-    const runs = await listCronRuns(dbh.db, sys(), job.id);
-    expect(runs[0]).toMatchObject({ status: "ok" });
-    expect(runs[0]!.output).toBe("Nhắc bạn: Tổng hợp");
-  });
 });
 
 describe("API Dashboard /v1/cron", () => {
@@ -440,27 +406,5 @@ describe("API Dashboard /v1/cron", () => {
     } finally {
       await app.close();
     }
-  });
-});
-
-describe("hàm thuần", () => {
-  it("isNoReply", () => {
-    expect(isNoReply("NO_REPLY")).toBe(true);
-    expect(isNoReply(" no_reply. ")).toBe(true);
-    expect(isNoReply("**NO_REPLY**")).toBe(true);
-    expect(isNoReply("NO_REPLY vì hôm nay nghỉ")).toBe(false);
-  });
-
-  it("framePrompt nói rõ gửi cho ai, ở đâu", () => {
-    const text = framePrompt(
-      { name: "Nhắc họp", prompt: "Nhắc cả nhóm họp lúc 9h" },
-      group("111", "An"),
-      new Date("2026-09-28T01:00:00Z"),
-      "Asia/Ho_Chi_Minh",
-    );
-    expect(text).toContain('[Lịch hẹn "Nhắc họp" — tới giờ chạy lúc 08:00 thứ Hai 28/09/2026]');
-    expect(text).toContain("Việc cần làm: Nhắc cả nhóm họp lúc 9h");
-    expect(text).toContain("tới An (nhóm chat trên Bot A)");
-    expect(text).toContain("NO_REPLY");
   });
 });

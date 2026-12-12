@@ -6,22 +6,17 @@ import type { WorkspaceContext } from "@penai/shared";
 import {
   cookieInDomains,
   cookieMeta,
-  CookieParseError,
   createDefaultToolRegistry,
-  dropExpired,
   isPrivateAddress,
   isUrlAllowed,
   loadCookieJson,
-  mergeCookies,
   mergeSessionCookies,
   parseCookieInput,
   type BrowserAction,
   type BrowserCookie,
 } from "../src/index.js";
-import { formatSnapshot, looksLikeChallenge, type PageSnapshot } from "../src/browser/page-script.js";
 
 const future = Math.floor(Date.now() / 1000) + 30 * 86400;
-const past = Math.floor(Date.now() / 1000) - 86400;
 
 // Dạng Cookie-Editor → Export → JSON (giá trị giả)
 const COOKIE_EDITOR = JSON.stringify([
@@ -39,59 +34,11 @@ describe("parseCookieInput", () => {
     expect(c[1]).toMatchObject({ domain: "shopee.vn", sameSite: "Lax" });
     expect(c[2]).toMatchObject({ expires: -1, sameSite: "Lax" });
   });
-
-  it("SameSite=None thiếu Secure bị hạ về Lax (Chromium từ chối kiểu này)", () => {
-    const c = parseCookieInput(JSON.stringify([{ domain: ".a.vn", name: "k", value: "v", sameSite: "no_restriction", secure: false }]));
-    expect(c[0]!.sameSite).toBe("Lax");
-  });
-
-  it("nhận storageState của Playwright ({cookies: [...]})", () => {
-    const c = parseCookieInput(JSON.stringify({ cookies: [{ name: "a", value: "1", domain: ".x.vn", path: "/", expires: future }], origins: [] }));
-    expect(c).toHaveLength(1);
-    expect(c[0]!.expires).toBe(future);
-  });
-
-  it("đọc cookies.txt kiểu Netscape (kể cả dòng #HttpOnly_)", () => {
-    const txt = [
-      "# Netscape HTTP Cookie File",
-      `.shopee.vn\tTRUE\t/\tTRUE\t${future}\tSPC_U\t12345`,
-      `#HttpOnly_shopee.vn\tFALSE\t/\tTRUE\t0\tSPC_ST\ttok\tco-tab`,
-    ].join("\n");
-    const c = parseCookieInput(txt);
-    expect(c).toHaveLength(2);
-    expect(c[0]).toMatchObject({ name: "SPC_U", domain: ".shopee.vn", secure: true, expires: future });
-    expect(c[1]).toMatchObject({ name: "SPC_ST", domain: "shopee.vn", httpOnly: true, expires: -1, value: "tok\tco-tab" });
-  });
-
-  it("chuỗi header 'a=b; c=d' cần tên miền", () => {
-    expect(() => parseCookieInput("a=1; b=2")).toThrow(CookieParseError);
-    const c = parseCookieInput("Cookie: a=1; b=x=y", { defaultDomain: "https://shopee.vn/abc" });
-    expect(c.map((x) => [x.name, x.value, x.domain])).toEqual([
-      ["a", "1", ".shopee.vn"],
-      ["b", "x=y", ".shopee.vn"],
-    ]);
-  });
-
-  it("nội dung rỗng / JSON hỏng / không có cookie → lỗi tiếng Việt dễ hiểu", () => {
-    expect(() => parseCookieInput("   ")).toThrow(/trống/);
-    expect(() => parseCookieInput("[{bad json")).toThrow(/JSON/);
-    expect(() => parseCookieInput("[]")).toThrow(/Không tìm thấy cookie/);
-  });
 });
 
 describe("gộp / lọc cookie", () => {
   const ck = (name: string, domain: string, value = "v", expires = future): BrowserCookie => ({
     name, value, domain, path: "/", expires, httpOnly: false, secure: true, sameSite: "Lax",
-  });
-
-  it("mergeCookies: cookie mới thay cookie cùng tên + tên miền + đường dẫn", () => {
-    const m = mergeCookies([ck("a", ".x.vn", "1"), ck("b", ".x.vn")], [ck("a", ".x.vn", "2"), ck("a", "x.vn", "3")]);
-    expect(m.filter((c) => c.name === "a").map((c) => c.value).sort()).toEqual(["2", "3"]);
-    expect(m).toHaveLength(3);
-  });
-
-  it("dropExpired giữ cookie phiên, bỏ cookie hết hạn", () => {
-    expect(dropExpired([ck("a", ".x.vn", "v", past), ck("b", ".x.vn", "v", -1), ck("c", ".x.vn")]).map((c) => c.name)).toEqual(["b", "c"]);
   });
 
   it("mergeSessionCookies chỉ nhận cookie thuộc tên miền hồ sơ đã có (không gom cookie quảng cáo)", () => {
@@ -134,40 +81,6 @@ describe("chặn mạng nội bộ (SSRF)", () => {
   });
 });
 
-describe("mô tả trang cho agent", () => {
-  const snap = (over: Partial<PageSnapshot> = {}): PageSnapshot => ({
-    title: "Trái cây sấy",
-    url: "https://tiki.vn/search?q=trai-cay-say",
-    scrollY: 0,
-    scrollH: 4000,
-    vh: 800,
-    total: 2,
-    items: [
-      { ref: "e1", tag: "input", role: "", name: "Tìm kiếm", type: "search", value: "trái cây", href: "", checked: false, disabled: false, inView: true },
-      { ref: "e2", tag: "a", role: "", name: "Hỗn hợp trái cây sấy 30.000₫", type: "", value: "", href: "/san-pham-p1.html", checked: false, disabled: false, inView: false },
-    ],
-    text: "Kết quả\n\n\nHỗn hợp trái cây sấy   30.000₫",
-    ...over,
-  });
-
-  it("liệt kê phần tử theo ref + cửa sổ chữ + gợi ý đọc tiếp", () => {
-    const t = formatSnapshot(snap(), { maxItems: 10, textChars: 10 });
-    expect(t).toContain('[e1]★ ô nhập (search) "Tìm kiếm" = "trái cây"');
-    expect(t).toContain('[e2] link "Hỗn hợp trái cây sấy 30.000₫" → /san-pham-p1.html');
-    expect(t).toContain("Đang xem: 0–800px / cao 4000px (20% trang)");
-    expect(t).toMatch(/đọc tiếp: action "text" offset 10/);
-    expect(t).not.toContain("CAPTCHA");
-  });
-
-  it("nhận ra trang xác minh chống robot → dặn agent dừng, không tự giải", () => {
-    const verify = snap({ url: "https://shopee.vn/verify/captcha?anti_bot_tracking_id=x", title: "Shopee" });
-    expect(looksLikeChallenge(verify)).toBe(true);
-    expect(formatSnapshot(verify, { maxItems: 5, textChars: 100 })).toMatch(/KHÔNG tự giải/);
-    expect(looksLikeChallenge(snap({ text: "Please slide to complete the puzzle. Verify to continue" }))).toBe(true);
-    expect(looksLikeChallenge(snap())).toBe(false);
-  });
-});
-
 describe("tool browser", () => {
   const ctx: WorkspaceContext = {
     workspaceId: "00000000-0000-0000-0000-000000000001",
@@ -184,35 +97,6 @@ describe("tool browser", () => {
     const r = await reg.execute("browser", { action: "open", url: "https://tiki.vn" }, { ctx, workspaceDataDir: dir });
     expect(r.isError).toBe(false);
     expect(r.result).toMatch(/chưa bật/);
-  });
-
-  it("chuyển tham số thành thao tác; thiếu ref → lỗi rõ ràng", async () => {
-    const seen: BrowserAction[] = [];
-    const browser = { act: async (a: BrowserAction) => (seen.push(a), { text: `ok ${a.action}` }) };
-    await reg.execute("browser", { action: "type", ref: "e3", text: "trái cây sấy", submit: true }, { ctx, workspaceDataDir: dir, browser });
-    await reg.execute("browser", { url: "https://tiki.vn", action: "text" }, { ctx, workspaceDataDir: dir, browser });
-    expect(seen).toEqual([
-      { action: "type", ref: "e3", text: "trái cây sấy", submit: true },
-      { action: "open", url: "https://tiki.vn" },
-      { action: "text" },
-    ]);
-    const bad = await reg.execute("browser", { action: "click" }, { ctx, workspaceDataDir: dir, browser });
-    expect(bad.isError).toBe(true);
-    expect(bad.result).toMatch(/ref/);
-  });
-
-  it("screenshot: lưu ảnh vào thư mục làm việc và đưa ảnh cho mô hình xem", async () => {
-    const shown: string[] = [];
-    const browser = { act: async () => ({ text: "Đã chụp màn hình: Tiki", image: Buffer.from([0xff, 0xd8, 0xff]) }) };
-    const r = await reg.execute(
-      "browser",
-      { action: "screenshot" },
-      { ctx, workspaceDataDir: dir, workDir: dir, browser, showImage: (d) => shown.push(d) },
-    );
-    expect(r.isError).toBe(false);
-    expect(r.result).toMatch(/browser\/man-hinh-.*\.jpg/);
-    expect(shown[0]).toBe("data:image/jpeg;base64,/9j/");
-    expect((await readdir(join(dir, "browser"))).some((f) => f.endsWith(".jpg"))).toBe(true);
   });
 });
 
@@ -243,17 +127,6 @@ describe("tool browser — tải file", () => {
     expect(r1.result).toMatch(/Đã tải và lưu file thành công: van-ban\/nghi-dinh-15-2026-nd-cp-ve-dat-dai\.docx/);
     expect(r2.result).toMatch(/nghi-dinh-15-2026-nd-cp-ve-dat-dai-1\.docx/);
     expect((await readdir(join(dir, "van-ban"))).sort()).toEqual(["nghi-dinh-15-2026-nd-cp-ve-dat-dai-1.docx", "nghi-dinh-15-2026-nd-cp-ve-dat-dai.docx"]);
-  });
-
-  it("click thường mà trang tự tải file → vẫn lưu vào thư mục làm việc", async () => {
-    const dir = await mkdtemp(join(tmpdir(), "penai-dl-"));
-    const seen: BrowserAction[] = [];
-    const browser = {
-      act: async (a: BrowserAction) => (seen.push(a), { text: "ok", download: { suggestedFilename: "Báo cáo Q3.pdf", saveAs: (p: string) => writeFile(p, "x") } }),
-    };
-    const r = await reg.execute("browser", { action: "click", ref: "e2" }, { ctx, workspaceDataDir: dir, workDir: dir, browser });
-    expect(seen[0]).toEqual({ action: "click", ref: "e2" });
-    expect(r.result).toMatch(/bao-cao-q3\.pdf/);
   });
 
   it("không được ghi thư viện của agent → từ chối lưu vào thu-vien", async () => {

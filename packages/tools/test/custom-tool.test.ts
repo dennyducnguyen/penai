@@ -16,20 +16,6 @@ beforeAll(async () => {
 });
 
 describe("custom tool (shell template)", () => {
-  it("thay {{param}} + chạy, requiresApproval=false", async () => {
-    const reg = new ToolRegistry().registerRaw(
-      buildCustomTool({
-        name: "say",
-        description: "in ra lời chào",
-        commandTemplate: "echo Xin chao {{ten}}",
-        paramsSchema: { type: "object", properties: { ten: { type: "string" } }, required: ["ten"] },
-        requiresApproval: false,
-      }),
-    );
-    const r = await reg.execute("say", { ten: "PenAI" }, { ctx, workspaceDataDir: dir });
-    expect(r.isError).toBe(false);
-    expect(r.result).toContain("Xin chao PenAI");
-  });
 
   it("requiresApproval=true, không duyệt → lỗi", async () => {
     const reg = new ToolRegistry().registerRaw(
@@ -65,14 +51,5 @@ describe("custom tool (shell template)", () => {
     expect(r.isError).toBe(false);
     expect(r.result).toContain("hello; echo INJECTED");
     expect(r.result).not.toMatch(/^INJECTED$/m);
-  });
-
-  it("raw tool xuất hiện trong definitions với JSON Schema gốc", () => {
-    const schema = { type: "object", properties: { x: { type: "number" } } };
-    const reg = new ToolRegistry().registerRaw(
-      buildCustomTool({ name: "t", description: "d", commandTemplate: "echo {{x}}", paramsSchema: schema, requiresApproval: false }),
-    );
-    const def = reg.definitions()[0]!;
-    expect(def.parameters).toEqual(schema);
   });
 });

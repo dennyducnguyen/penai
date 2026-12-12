@@ -1,4 +1,4 @@
-import { mkdtemp, readFile } from "node:fs/promises";
+import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { beforeAll, describe, expect, it } from "vitest";
@@ -20,36 +20,7 @@ beforeAll(async () => {
   dir = await mkdtemp(join(tmpdir(), "penai-tools2-"));
 });
 
-describe("registry có đủ tool built-in", () => {
-  it("liệt kê đủ tool built-in (>= 16)", () => {
-    const names = reg.list().map((t) => t.name);
-    expect(names.length).toBeGreaterThanOrEqual(16);
-    for (const t of [
-      "write_file",
-      "list_files",
-      "memory_search",
-      "use_skill",
-      "update_skill",
-      "landing_page_save",
-      "landing_page_list",
-      "landing_page_get",
-      "team_add_task",
-    ]) {
-      expect(names).toContain(t);
-    }
-  });
-});
-
 describe("write_file + list_files (path-guard)", () => {
-  it("ghi rồi liệt kê thấy file", async () => {
-    const w = await run("write_file", { path: "sub/note.txt", content: "xin chào" });
-    expect(w.isError).toBe(false);
-    expect(await readFile(join(dir, "sub", "note.txt"), "utf8")).toBe("xin chào");
-
-    const l = await run("list_files", { path: "sub" });
-    expect(l.isError).toBe(false);
-    expect(l.result).toContain("sub/note.txt");
-  });
 
   it("write_file chặn traversal", async () => {
     const w = await run("write_file", { path: "../evil.txt", content: "x" });

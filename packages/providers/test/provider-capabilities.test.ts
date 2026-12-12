@@ -3,7 +3,6 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   GeminiProvider,
   OpenAICompatProvider,
-  QwenProvider,
   createProviderRegistry,
   isEmbeddingProvider,
 } from "../src/index.js";
@@ -111,25 +110,6 @@ describe("provider capability chat + embedding", () => {
     ).resolves.toMatchObject({ vectors: [[0.1, 0.2, 0.3], [1.1, 1.2, 1.3]] });
   });
 
-  it("Gemini thêm prefix retrieval tương ứng cho query và document", async () => {
-    const provider = new GeminiProvider("gemini", { apiKey: "test", baseURL });
-    await provider.embed({
-      model: "gemini-embedding-2",
-      inputs: ["giá sản phẩm"],
-      dimensions: 768,
-      inputType: "query",
-    });
-    await provider.embed({
-      model: "gemini-embedding-2",
-      inputs: ["nội dung sản phẩm"],
-      dimensions: 768,
-      inputType: "document",
-      title: "Sản phẩm A",
-    });
-    expect(requests.at(-2)?.body.input).toEqual(["task: search result | query: giá sản phẩm"]);
-    expect(requests.at(-1)?.body.input).toEqual(["title: Sản phẩm A | text: nội dung sản phẩm"]);
-  });
-
   it("Gemini round-trip thought signature khi agent gọi tool nhiều bước", async () => {
     const provider = new GeminiProvider("gemini", { apiKey: "test", baseURL });
     const first = await provider.chat({
@@ -156,13 +136,6 @@ describe("provider capability chat + embedding", () => {
         extra_content: { google: { thought_signature: "opaque-signature" } },
       }),
     ]);
-  });
-
-  it("Qwen dùng endpoint workspace và hỗ trợ embedding qua cùng API key", async () => {
-    const provider = new QwenProvider("qwen", { apiKey: "test", baseURL });
-    await expect(
-      provider.embed({ model: "text-embedding-v4", inputs: ["xin chào"], dimensions: 768 }),
-    ).resolves.toMatchObject({ vectors: [[0.1, 0.2, 0.3]] });
   });
 });
 

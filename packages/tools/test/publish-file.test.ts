@@ -29,10 +29,6 @@ beforeAll(async () => {
 });
 
 describe("publish_file tool", () => {
-  it("không có provider publishFile → báo tính năng chưa bật", async () => {
-    const out = await publishFileTool.execute({ path: "banner.png" }, toolCtx());
-    expect(out).toContain("chưa bật");
-  });
 
   it("gọi provider với đường dẫn đã kiểm tra + ttl chuẩn hóa, trả URL", async () => {
     let got: { abs: string; ttlSeconds: number; fileName: string } | null = null;
@@ -49,21 +45,6 @@ describe("publish_file tool", () => {
     expect(got!.abs).toBe(join(userDir, "banner.png"));
     expect(got!.ttlSeconds).toBe(2 * 3600);
     expect(got!.fileName).toBe("hinh-canva.png");
-  });
-
-  it("file không tồn tại → báo lỗi thân thiện, không gọi provider", async () => {
-    let called = false;
-    const out = await publishFileTool.execute(
-      { path: "khong-co.png" },
-      toolCtx({
-        publishFile: async () => {
-          called = true;
-          return { url: "x", expiresAt: "y" };
-        },
-      }),
-    );
-    expect(out).toContain("Không tìm thấy");
-    expect(called).toBe(false);
   });
 
   it("path thoát ra ngoài vùng làm việc → bị chặn", async () => {

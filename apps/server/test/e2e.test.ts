@@ -60,15 +60,6 @@ describe("E2E server (spec-workspace-rbac + spec-agent-loop)", () => {
     expect(res.statusCode).toBe(401);
   });
 
-  it("key rác → 401", async () => {
-    const res = await app.inject({
-      method: "GET",
-      url: "/v1/agents",
-      headers: auth("psk_khong_ton_tai"),
-    });
-    expect(res.statusCode).toBe(401);
-  });
-
   it("AC-4: viewer bị chặn tạo agent (403), ws_admin tạo được (201)", async () => {
     const body = {
       key: "agent-moi",

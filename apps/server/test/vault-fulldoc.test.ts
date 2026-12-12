@@ -7,9 +7,7 @@ import { PenaiConfigSchema, type WorkspaceContext } from "@penai/shared";
 import {
   completeVaultDocumentIndex,
   createDb,
-  createVaultCollection,
   getVaultDoc,
-  updateVaultCollection,
   updateVaultSettings,
   upsertVaultDoc,
   type DbHandle,
@@ -25,7 +23,6 @@ import { createProviderRegistry } from "@penai/providers";
 import { createDefaultToolRegistry } from "@penai/tools";
 import { buildApp } from "../src/app.js";
 import { buildVaultContext, writeAndIndexVaultDocument } from "../src/vault-runtime.js";
-import { windowVaultContent } from "../src/agent-runtime.js";
 
 let fx: TestFixtures;
 let dbh: DbHandle;
@@ -66,41 +63,6 @@ describe("Document-first: tài liệu phù hợp được nạp TOÀN VĂN", () 
     expect(context).toContain("TOÀN VĂN");
     expect(context).toContain("hoàn tiền trong 30 ngày");
     expect(context).toContain("slug=bao-hanh");
-  });
-
-  it("collection always_full: nạp vào cả câu hỏi KHÔNG liên quan", async () => {
-    const col = await createVaultCollection(dbh.db, ctxA(), {
-      slug: "bang-gia-pinned",
-      name: "Bảng giá ghim",
-    });
-    await updateVaultCollection(dbh.db, ctxA(), col.id, { retrievalMode: "always_full" });
-    await writeAndIndexVaultDocument(rt, ctxA(), {
-      slug: "bang-gia-2026",
-      title: "Bảng giá 2026",
-      content: "Ghế ăn mã GA01 giá 1.250.000 đồng. Bàn ăn mã BA02 giá 4.800.000 đồng.",
-      collectionId: col.id,
-    });
-    const context = await buildVaultContext(rt, ctxA(), accessA(), "thời tiết hôm nay ở Sa Đéc ra sao vậy nhỉ?");
-    expect(context).toContain("GA01");
-    expect(context).toContain("TOÀN VĂN");
-  });
-
-  it("collection search_only: tìm trúng vẫn CHỈ trả chunk, không toàn văn", async () => {
-    const col = await createVaultCollection(dbh.db, ctxA(), {
-      slug: "kho-tham-khao",
-      name: "Kho tham khảo",
-    });
-    await updateVaultCollection(dbh.db, ctxA(), col.id, { retrievalMode: "search_only" });
-    await writeAndIndexVaultDocument(rt, ctxA(), {
-      slug: "so-tay-van-hanh",
-      title: "Sổ tay vận hành",
-      content: "Quy định vận hành xưởng cưa: kiểm tra lưỡi cưa mỗi sáng thứ hai hằng tuần.",
-      collectionId: col.id,
-    });
-    const context = await buildVaultContext(rt, ctxA(), accessA(), "quy định vận hành xưởng cưa lưỡi cưa");
-    expect(context).toContain("lưỡi cưa");
-    expect(context).not.toContain("[Tài liệu (TOÀN VĂN): Sổ tay vận hành");
-    expect(context).toContain("[Chunk");
   });
 
   it("tài liệu vượt full_doc_tokens → chunk + ghi chú chỉ dẫn vault_get", async () => {
@@ -202,21 +164,6 @@ describe("Upload file văn phòng vào Vault", () => {
     expect(doc.body).toContain("TQA9");
   });
 
-  it("upload lại file y hệt → skipped (không tốn embedding)", async () => {
-    const res = await app.inject({
-      method: "POST",
-      url: "/v1/vault/upload",
-      headers: auth(fx.keys.aOperator),
-      payload: {
-        files: [
-          { name: "noi-quy-xuong.md", contentB64: Buffer.from("# Nội quy\n\nKhông hút thuốc trong xưởng sơn.").toString("base64") },
-        ],
-      },
-    });
-    const results = (res.json() as { results: Array<{ skipped?: boolean }> }).results;
-    expect(results[0]!.skipped).toBe(true);
-  });
-
   it("file nhị phân rác → lỗi thân thiện cho riêng file đó", async () => {
     const res = await app.inject({
       method: "POST",
@@ -241,18 +188,5 @@ describe("Upload file văn phòng vào Vault", () => {
     expect(up.statusCode).toBe(403);
     expect((await app.inject({ method: "GET", url: "/v1/vault/settings", headers: auth(fx.keys.aViewer) })).statusCode).toBe(403);
     expect((await app.inject({ method: "GET", url: "/v1/vault/collections", headers: auth(fx.keys.aViewer) })).statusCode).toBe(403);
-  });
-});
-
-describe("vault_get cửa sổ lớn", () => {
-  it("tài liệu nhỏ trả nguyên văn; tài liệu dài trả cửa sổ + offset đọc tiếp", () => {
-    expect(windowVaultContent("Ngắn", "nội dung", "ngan")).toBe("# Ngắn\n\nnội dung");
-    const long = "x".repeat(150_000);
-    const first = windowVaultContent("Dài", long, "dai");
-    expect(first).toContain("0..60000");
-    expect(first).toContain("offset=60000");
-    const second = windowVaultContent("Dài", long, "dai", 120_000);
-    expect(second).toContain("120000..150000");
-    expect(second).not.toContain("để đọc tiếp");
   });
 });

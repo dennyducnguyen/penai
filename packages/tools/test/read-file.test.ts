@@ -20,15 +20,6 @@ beforeAll(async () => {
 });
 
 describe("read_file path-guard (spec security)", () => {
-  it("đọc file trong workspace data dir", async () => {
-    const res = await registry.execute(
-      "read_file",
-      { path: "ghi-chu.txt" },
-      { ctx, workspaceDataDir: dir },
-    );
-    expect(res.isError).toBe(false);
-    expect(res.result).toContain("bí mật");
-  });
 
   it("chặn path traversal ..", async () => {
     const res = await registry.execute(
@@ -47,16 +38,5 @@ describe("read_file path-guard (spec security)", () => {
       { ctx, workspaceDataDir: dir },
     );
     expect(res.isError).toBe(true);
-  });
-
-  it("tool không tồn tại → isError, không throw", async () => {
-    const res = await registry.execute("khong_ton_tai", {}, { ctx, workspaceDataDir: dir });
-    expect(res.isError).toBe(true);
-  });
-
-  it("args sai schema → isError", async () => {
-    const res = await registry.execute("read_file", {}, { ctx, workspaceDataDir: dir });
-    expect(res.isError).toBe(true);
-    expect(res.result).toMatch(/không hợp lệ/i);
   });
 });

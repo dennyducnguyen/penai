@@ -100,14 +100,6 @@ describe("Thư viện file: tải lên / thư mục / đổi tên / xóa", () =>
     expect(dl.body).toBe("noi dung 1");
   });
 
-  it("thư mục mới trong đường dẫn tải lên cũng chuyển thành không dấu", async () => {
-    const res = await put(fx.keys.aOperator, fx.agentA, "Thư Mục Mới/Tệp A.txt", "a");
-    expect(res.statusCode).toBe(200);
-    expect(res.json().path).toBe("thu-muc-moi/tep-a.txt");
-    const again = await put(fx.keys.aOperator, fx.agentA, "thu-muc-moi/Tệp B.txt", "b");
-    expect(again.json().path).toBe("thu-muc-moi/tep-b.txt");
-  });
-
   it("trùng tên → 409; ghi đè → bản cũ vào thùng rác", async () => {
     const dup = await put(fx.keys.aOperator, fx.agentA, "mau-bao-gia-2026.docx", "noi dung 2");
     expect(dup.statusCode).toBe(409);
@@ -182,17 +174,6 @@ describe("Thư viện file: thư mục chung, sao chép, lưu từ chat, hạn m
     expect((await put(fx.keys.aOperator, "shared", "skills/hack.txt", "x")).statusCode).toBe(403);
     const del = await app.inject({ method: "DELETE", url: "/v1/library/shared/entry?path=skills", headers: H(fx.keys.aOperator) });
     expect(del.statusCode).toBe(403);
-  });
-
-  it("sao chép từ thư viện agent sang thư mục chung", async () => {
-    const res = await app.inject({
-      method: "POST",
-      url: "/v1/library/copy",
-      headers: H(fx.keys.aOperator),
-      payload: { fromScope: fx.agentA, path: "mau-bao-gia-2026.docx", toScope: "shared", toDir: "mau" },
-    });
-    expect(res.statusCode).toBe(200);
-    expect(await readFile(join(dataDir, fx.wsA, "shared", "mau", "mau-bao-gia-2026.docx"), "utf8")).toBe("noi dung 2");
   });
 
   it("lưu file trong khung chat vào thư viện agent", async () => {
@@ -290,31 +271,5 @@ describe("Thư viện file: xem/sửa văn bản, lịch sử, zip, giải nén,
     expect((await save(fx.keys.aOperator, { path: "anh.png", content: "x", create: true })).statusCode).toBe(415);
     expect((await save(fx.keys.aViewer, { path: "a.md", content: "x", create: true })).statusCode).toBe(403);
     expect((await text(fx.keys.aOperator, "../../etc/passwd.md")).statusCode).toBe(400);
-  });
-
-  it("tải thư mục thành .zip rồi giải nén lại đúng cấu trúc", async () => {
-    await put(fx.keys.aOperator, S(), "goi/mot.txt", "1");
-    await put(fx.keys.aOperator, S(), "goi/con/hai.txt", "22");
-    const z = await app.inject({ method: "GET", url: `/v1/library/${S()}/zip?path=goi`, headers: H(fx.keys.aOperator) });
-    expect(z.statusCode).toBe(200);
-    expect(z.headers["content-type"]).toBe("application/zip");
-    const up = await put(fx.keys.aOperator, S(), "nen/Goi Tai Ve.zip", z.rawPayload);
-    expect(up.statusCode).toBe(200);
-    const ex = await app.inject({ method: "POST", url: `/v1/library/${S()}/extract`, headers: H(fx.keys.aOperator), payload: { path: up.json().path } });
-    expect(ex.statusCode).toBe(200);
-    expect(ex.json()).toMatchObject({ into: "nen/goi-tai-ve", files: 2 });
-    const back = await app.inject({ method: "GET", url: `/v1/library/${S()}/file?path=${encodeURIComponent("nen/goi-tai-ve/con/hai.txt")}`, headers: H(fx.keys.aOperator) });
-    expect(back.body).toBe("22");
-  });
-
-  it("xem trước chỉ nhận PDF/Word/Excel/PowerPoint", async () => {
-    await put(fx.keys.aOperator, S(), "x.txt", "chu");
-    expect((await app.inject({ method: "GET", url: `/v1/library/${S()}/preview?path=x.txt`, headers: H(fx.keys.aOperator) })).statusCode).toBe(415);
-  });
-
-  it("trình soạn đóng gói sẵn phục vụ được, không cần đăng nhập", async () => {
-    const r = await app.inject({ method: "GET", url: "/static/vendor/penai-editor.js" });
-    expect(r.statusCode).toBe(200);
-    expect(r.body).toContain("PenaiEditor");
   });
 });

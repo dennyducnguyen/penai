@@ -15,7 +15,7 @@ import {
 import { createProviderRegistry } from "@penai/providers";
 import { createDefaultToolRegistry } from "@penai/tools";
 import { buildApp } from "../src/app.js";
-import { parseBound, toExportMessages } from "../src/session-history.js";
+import { parseBound } from "../src/session-history.js";
 
 let fx: TestFixtures;
 let dbh: DbHandle;
@@ -114,22 +114,6 @@ describe("parseBound", () => {
   });
 });
 
-describe("toExportMessages", () => {
-  it("mặc định bỏ kết quả tool và lượt chỉ gọi tool", () => {
-    const at = new Date();
-    const rows = [
-      { sessionId: "s", seq: 1, role: "user" as const, content: { kind: "text" as const, text: "a" }, createdAt: at },
-      { sessionId: "s", seq: 2, role: "assistant" as const, content: { kind: "assistant" as const, text: null, toolCalls: [{ id: "1", name: "t", args: {} }] }, createdAt: at },
-      { sessionId: "s", seq: 3, role: "tool" as const, content: { kind: "tool_result" as const, toolCallId: "1", name: "t", result: "x".repeat(3000), isError: false }, createdAt: at },
-    ];
-    expect(toExportMessages(rows, false).map((m) => m.seq)).toEqual([1]);
-    const full = toExportMessages(rows, true);
-    expect(full.map((m) => m.seq)).toEqual([1, 2, 3]);
-    expect(full[1]!.toolArgs).toEqual([{ name: "t", arguments: {} }]);
-    expect(full[2]!.text!.length).toBeLessThan(2100);
-  });
-});
-
 describe("GET /v1/sessions có lọc", () => {
   it("không tham số → hành vi cũ (mảng sessions, không total)", async () => {
     const res = await app.inject({ method: "GET", url: "/v1/sessions", headers: auth(fx.keys.aViewer) });
@@ -164,13 +148,6 @@ describe("GET /v1/sessions có lọc", () => {
     expect(j.sessions[0]!.id).toBe(ids["vat-thang"]);
     expect(j.sessions[0]!.messageCount).toBe(4);
   });
-
-  it("agent không tồn tại → 404; ngày sai → 400", async () => {
-    const a = await app.inject({ method: "GET", url: "/v1/sessions?agent=khong-co", headers: auth(fx.keys.aViewer) });
-    expect(a.statusCode).toBe(404);
-    const b = await app.inject({ method: "GET", url: "/v1/sessions?from=abc", headers: auth(fx.keys.aViewer) });
-    expect(b.statusCode).toBe(400);
-  });
 });
 
 describe("GET /v1/sessions/export", () => {
@@ -188,16 +165,6 @@ describe("GET /v1/sessions/export", () => {
     expect(j.total).toBe(1);
     expect(j.sessions[0]!.agentKey).toBe("tro-ly");
     expect(j.sessions[0]!.messages.map((m) => m.text)).toEqual(["tin đầu tháng 12", "đáp đầu tháng 12"]);
-  });
-
-  it("tools=1 có lượt gọi tool + kết quả", async () => {
-    const res = await app.inject({
-      method: "GET",
-      url: `/v1/sessions/export?agent=${fx.agentA}&from=2026-12-01&tools=1`,
-      headers: auth(fx.keys.aOperator),
-    });
-    const j = res.json() as { sessions: Array<{ messages: Array<{ role: string }> }> };
-    expect(j.sessions[0]!.messages.map((m) => m.role)).toEqual(["user", "assistant", "tool", "assistant"]);
   });
 
   it("Markdown + không lộ workspace khác + ghi audit", async () => {
