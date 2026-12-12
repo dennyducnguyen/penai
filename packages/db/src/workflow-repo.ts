@@ -6,6 +6,7 @@
 import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
 import type { WorkspaceContext } from "@penai/shared";
 import type { Db } from "./client.js";
+import { AGENT_SCOPE_DENIED, agentOverlapSql, agentScopeSql, ownsAllAgents } from "./agent-scope.js";
 import { withWorkspace } from "./context.js";
 import {
   workflowLocks,
@@ -40,6 +41,7 @@ export async function createWorkflow(
     createdVia: WorkflowChangeVia;
     changedByAgentId?: string | null;
     changeNote?: string;
+    agentIds?: string[];
   },
 ): Promise<WorkflowRow> {
   return withWorkspace(db, ctx, async (tx) => {
@@ -57,6 +59,7 @@ export async function createWorkflow(
         webhookTokenEncrypted: input.webhookTokenEncrypted,
         webhookSecretEncrypted: input.webhookSecretEncrypted,
         nextRunAt: input.nextRunAt,
+        agentIds: input.agentIds ?? [],
         createdVia: input.createdVia,
         lastChangeVia: input.createdVia,
       })
@@ -93,6 +96,8 @@ export async function saveWorkflowVersion(
     changedByAgentId?: string | null;
     changeNote?: string;
     expectVersion?: number;
+    agentIds?: string[];
+    ownerUserId?: string;
   },
 ): Promise<WorkflowRow | null> {
   return withWorkspace(db, ctx, async (tx) => {
@@ -110,6 +115,8 @@ export async function saveWorkflowVersion(
         version,
         nextRunAt: input.nextRunAt,
         lastChangeVia: input.changeVia,
+        ...(input.agentIds ? { agentIds: input.agentIds } : {}),
+        ...(input.ownerUserId ? { ownerUserId: input.ownerUserId } : {}),
         updatedAt: new Date(),
       })
       .where(eq(workflows.id, id))
@@ -135,6 +142,7 @@ export async function updateWorkflowMeta(
   patch: Partial<{
     enabled: boolean;
     ownerUserId: string | null;
+    agentIds: string[];
     nextRunAt: Date | null;
     webhookTokenEncrypted: string;
     webhookSecretEncrypted: string;
@@ -157,16 +165,31 @@ export async function setWorkflowNextRun(db: Db, ctx: WorkspaceContext, id: stri
 }
 
 export async function listWorkflows(db: Db, ctx: WorkspaceContext): Promise<WorkflowRow[]> {
-  return withWorkspace(db, ctx, (tx) => tx.select().from(workflows).orderBy(asc(workflows.name)));
+  return withWorkspace(db, ctx, (tx) =>
+    tx.select().from(workflows).where(agentOverlapSql(ctx, sql`${workflows.agentIds}`)).orderBy(asc(workflows.name)),
+  );
+}
+
+/** Tên + người đứng tên mọi quy trình (cảnh báo khi khóa/gỡ người dùng). */
+export async function listWorkflowOwners(db: Db, ctx: WorkspaceContext) {
+  return withWorkspace(db, ctx, (tx) =>
+    tx
+      .select({ id: workflows.id, name: workflows.name, enabled: workflows.enabled, ownerUserId: workflows.ownerUserId })
+      .from(workflows),
+  );
 }
 
 export async function getWorkflow(db: Db, ctx: WorkspaceContext, id: string): Promise<WorkflowRow | null> {
-  const rows = await withWorkspace(db, ctx, (tx) => tx.select().from(workflows).where(eq(workflows.id, id)).limit(1));
+  const rows = await withWorkspace(db, ctx, (tx) => 
+    tx.select().from(workflows).where(and(eq(workflows.id, id), agentOverlapSql(ctx, sql`${workflows.agentIds}`))).limit(1),
+  );
   return rows[0] ?? null;
 }
 
 export async function getWorkflowBySlug(db: Db, ctx: WorkspaceContext, slug: string): Promise<WorkflowRow | null> {
-  const rows = await withWorkspace(db, ctx, (tx) => tx.select().from(workflows).where(eq(workflows.slug, slug)).limit(1));
+  const rows = await withWorkspace(db, ctx, (tx) => 
+    tx.select().from(workflows).where(and(eq(workflows.slug, slug), agentOverlapSql(ctx, sql`${workflows.agentIds}`))).limit(1),
+  );
   return rows[0] ?? null;
 }
 
@@ -397,6 +420,7 @@ export type WorkspaceSecretMeta = {
   expiresAt: Date | null;
   version: number;
   updatedVia: string;
+  agentIds: string[];
 };
 
 const secretMetaCols = {
@@ -409,32 +433,60 @@ const secretMetaCols = {
   expiresAt: workspaceSecrets.expiresAt,
   version: workspaceSecrets.version,
   updatedVia: workspaceSecrets.updatedVia,
+  agentIds: workspaceSecrets.agentIds,
 };
 
 export async function listWorkspaceSecrets(db: Db, ctx: WorkspaceContext): Promise<WorkspaceSecretMeta[]> {
-  return withWorkspace(db, ctx, (tx) => tx.select(secretMetaCols).from(workspaceSecrets).orderBy(asc(workspaceSecrets.name)));
+  return withWorkspace(db, ctx, (tx) => 
+    tx.select(secretMetaCols).from(workspaceSecrets).where(agentOverlapSql(ctx, sql`${workspaceSecrets.agentIds}`)).orderBy(asc(workspaceSecrets.name)),
+  );
 }
 
 export async function getWorkspaceSecretMeta(db: Db, ctx: WorkspaceContext, name: string): Promise<WorkspaceSecretMeta | null> {
-  const r = await withWorkspace(db, ctx, (tx) => tx.select(secretMetaCols).from(workspaceSecrets).where(eq(workspaceSecrets.name, name)).limit(1));
+  const r = await withWorkspace(db, ctx, (tx) => 
+    tx
+      .select(secretMetaCols)
+      .from(workspaceSecrets)
+      .where(and(eq(workspaceSecrets.name, name), agentOverlapSql(ctx, sql`${workspaceSecrets.agentIds}`)))
+      .limit(1),
+  );
   return r[0] ?? null;
 }
 
 /** Giá trị đã mã hóa của mọi khóa (bộ chạy giải mã khi cần). */
 export async function listWorkspaceSecretValues(db: Db, ctx: WorkspaceContext): Promise<Array<{ name: string; valueEncrypted: string }>> {
   return withWorkspace(db, ctx, (tx) =>
-    tx.select({ name: workspaceSecrets.name, valueEncrypted: workspaceSecrets.valueEncrypted }).from(workspaceSecrets),
+    tx
+      .select({ name: workspaceSecrets.name, valueEncrypted: workspaceSecrets.valueEncrypted })
+      .from(workspaceSecrets)
+      .where(agentOverlapSql(ctx, sql`${workspaceSecrets.agentIds}`)),
   );
+}
+
+/** Người bị giới hạn chỉ đụng khóa thuộc trọn phạm vi của mình. */
+function assertSecretOwned(ctx: WorkspaceContext, name: string, agentIds: string[]): void {
+  if (!ownsAllAgents(ctx, agentIds)) {
+    throw new SecretNotWritableError(`Khóa ${name} đã có và không thuộc riêng các agent bạn được giao — dùng tên khóa khác, hoặc nhờ quản trị viên`);
+  }
+}
+
+/** Agent gắn cho khóa: người bị giới hạn chỉ gắn trong phạm vi; không nói gì = mọi agent của họ. */
+function secretAgents(ctx: WorkspaceContext, wanted: string[] | undefined): string[] {
+  if (ctx.agentIds === undefined) return wanted ?? [];
+  if (!ctx.agentIds.length) throw new SecretNotWritableError(AGENT_SCOPE_DENIED);
+  const ids = (wanted ?? []).filter((id) => ctx.agentIds!.includes(id));
+  return ids.length ? ids : ctx.agentIds;
 }
 
 export async function upsertWorkspaceSecret(
   db: Db,
   ctx: WorkspaceContext,
-  input: { name: string; valueEncrypted?: string; note?: string; workflowWritable?: boolean; expiresAt?: Date | null; via?: string },
+  input: { name: string; valueEncrypted?: string; note?: string; workflowWritable?: boolean; expiresAt?: Date | null; via?: string; agentIds?: string[] },
 ): Promise<WorkspaceSecretMeta> {
   return withWorkspace(db, ctx, async (tx) => {
     const cur = await tx.select().from(workspaceSecrets).where(eq(workspaceSecrets.name, input.name)).limit(1);
     if (cur[0]) {
+      assertSecretOwned(ctx, input.name, cur[0].agentIds);
       const changedValue = input.valueEncrypted !== undefined;
       const rows = await tx
         .update(workspaceSecrets)
@@ -443,6 +495,7 @@ export async function upsertWorkspaceSecret(
           ...(input.note !== undefined ? { note: input.note } : {}),
           ...(input.workflowWritable !== undefined ? { workflowWritable: input.workflowWritable } : {}),
           ...(input.expiresAt !== undefined ? { expiresAt: input.expiresAt } : {}),
+          ...(input.agentIds !== undefined ? { agentIds: secretAgents(ctx, input.agentIds) } : {}),
           updatedAt: new Date(),
         })
         .where(eq(workspaceSecrets.id, cur[0].id))
@@ -460,6 +513,7 @@ export async function upsertWorkspaceSecret(
         createdBy: ctx.userId === ctx.workspaceId ? null : ctx.userId,
         workflowWritable: input.workflowWritable ?? false,
         expiresAt: input.expiresAt ?? null,
+        agentIds: secretAgents(ctx, input.agentIds),
         updatedVia: input.via ?? "dashboard",
       })
       .returning(secretMetaCols);
@@ -476,11 +530,12 @@ export class SecretNotWritableError extends Error {}
 export async function workflowWriteSecret(
   db: Db,
   ctx: WorkspaceContext,
-  input: { name: string; valueEncrypted: string; expiresAt: Date | null; note?: string; workflowId: string },
+  input: { name: string; valueEncrypted: string; expiresAt: Date | null; note?: string; workflowId: string; agentIds?: string[] },
 ): Promise<WorkspaceSecretMeta> {
   return withWorkspace(db, ctx, async (tx) => {
     const cur = await tx.select().from(workspaceSecrets).where(eq(workspaceSecrets.name, input.name)).limit(1).for("update");
     if (cur[0]) {
+      assertSecretOwned(ctx, input.name, cur[0].agentIds);
       if (!cur[0].workflowWritable) {
         throw new SecretNotWritableError(
           "Khóa " + input.name + " do người nhập tay, quy trình không được ghi đè. Bật \"Quy trình được ghi\" cho khóa này ở Dashboard → Quy trình → 🔑 Khóa bí mật, hoặc dùng tên khóa khác.",
@@ -512,6 +567,7 @@ export async function workflowWriteSecret(
         expiresAt: input.expiresAt,
         updatedVia: "workflow",
         updatedByWorkflow: input.workflowId,
+        agentIds: secretAgents(ctx, input.agentIds),
       })
       .returning(secretMetaCols);
     return rows[0]!;
@@ -522,6 +578,7 @@ export async function workflowDeleteSecret(db: Db, ctx: WorkspaceContext, name: 
   return withWorkspace(db, ctx, async (tx) => {
     const cur = await tx.select().from(workspaceSecrets).where(eq(workspaceSecrets.name, name)).limit(1);
     if (!cur[0]) return false;
+    assertSecretOwned(ctx, name, cur[0].agentIds);
     if (!cur[0].workflowWritable) throw new SecretNotWritableError("Khóa " + name + " do người nhập tay, quy trình không được xóa.");
     await tx.delete(workspaceSecrets).where(eq(workspaceSecrets.id, cur[0].id));
     return true;
@@ -573,10 +630,13 @@ export async function scrubWorkflowRunSteps(db: Db, ctx: WorkspaceContext, runId
 }
 
 export async function deleteWorkspaceSecret(db: Db, ctx: WorkspaceContext, name: string): Promise<boolean> {
-  const rows = await withWorkspace(db, ctx, (tx) =>
-    tx.delete(workspaceSecrets).where(eq(workspaceSecrets.name, name)).returning({ id: workspaceSecrets.id }),
-  );
-  return rows.length > 0;
+  return withWorkspace(db, ctx, async (tx) => {
+    const cur = await tx.select({ agentIds: workspaceSecrets.agentIds }).from(workspaceSecrets).where(eq(workspaceSecrets.name, name)).limit(1);
+    if (!cur[0]) return false;
+    assertSecretOwned(ctx, name, cur[0].agentIds);
+    await tx.delete(workspaceSecrets).where(eq(workspaceSecrets.name, name));
+    return true;
+  });
 }
 
 // ---------------- dùng chung mọi workspace (SECURITY DEFINER) ----------------
@@ -656,6 +716,8 @@ export async function listRecentChannelChats(
     tx.execute(sql`
       SELECT cs.channel_id, cs.chat_key, coalesce(s.title, cs.chat_key) AS title, s.updated_at
       FROM channel_sessions cs JOIN sessions s ON s.id = cs.session_id
+        JOIN channels c ON c.id = cs.channel_id
+      WHERE ${agentScopeSql(ctx, sql`c.agent_id`)}
       ORDER BY s.updated_at DESC
       LIMIT ${limit}`),
   );

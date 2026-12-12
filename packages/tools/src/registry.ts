@@ -241,6 +241,8 @@ interface NormTool {
 
 export class ToolRegistry {
   private tools = new Map<string, NormTool>();
+  /** Tool chạy được nhưng không gửi định nghĩa cho mô hình (tool MCP khi chọn hai bước). */
+  private hidden = new Set<string>();
 
   register(tool: ToolHandler): this {
     this.add({
@@ -280,6 +282,12 @@ export class ToolRegistry {
   /** Gỡ tool (dùng để tắt tool per-agent). */
   remove(name: string): void {
     this.tools.delete(name);
+    this.hidden.delete(name);
+  }
+
+  /** Ẩn khỏi danh sách gửi mô hình; has/execute vẫn dùng được. */
+  hide(name: string): void {
+    if (this.tools.has(name)) this.hidden.add(name);
   }
 
   list(): Array<{ name: string; description: string }> {
@@ -287,7 +295,7 @@ export class ToolRegistry {
   }
 
   definitions(): Array<{ name: string; description: string; parameters: Record<string, unknown> }> {
-    return [...this.tools.values()].map((t) => ({
+    return [...this.tools.values()].filter((t) => !this.hidden.has(t.name)).map((t) => ({
       name: t.name,
       description: t.description,
       parameters: t.parameters,

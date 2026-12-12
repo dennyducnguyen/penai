@@ -124,20 +124,22 @@ export const WORKFLOWS_UI = String.raw`
       var bTpl = el("button", { "class": "ghost" }, "📋 Từ mẫu"); bTpl.onclick = wfTemplates;
       var bImp = el("button", { "class": "ghost" }, "⬆ Nhập JSON"); bImp.onclick = wfImport;
       var bSec = el("button", { "class": "ghost" }, "🔑 Khóa bí mật"); bSec.onclick = wfSecrets;
-      [bNew, bTpl, bImp, bSec].forEach(function (b) { bar.appendChild(b); });
+      var bSug = el("button", { "class": "ghost", id: "wfSug", style: "display:none" }, "");
+      [bNew, bTpl, bImp, bSec, bSug].forEach(function (b) { bar.appendChild(b); });
     }
     m.appendChild(bar);
     var listC = card(m, "Danh sách");
     function load() {
       api("/v1/workflows").then(function (j) {
         listC.innerHTML = "<h3>Danh sách" + (j.running ? ' <span class="pill run">' + j.running + " đang chạy</span>" : "") + (j.enabled === false ? ' <span class="pill bad">tính năng đang tắt (workflows.enabled)</span>' : "") + "</h3>";
+        wfSuggestButton(j.workflows, load);
         listC.appendChild(table(["Tên", "Kích hoạt", "Trạng thái", "Lần chạy gần nhất", "Lần kế", "7 ngày", ""], j.workflows, function (w) {
           var tr = el("tr");
           var trig = (w.triggers || []).map(function (t) { return esc(t.indexOf("schedule") === 0 ? "⏰ " + t.slice(9) : t === "webhook" ? "🔗 webhook" : t === "manual" ? "▶ tay" : t); }).join("<br>");
           var st = w.stats || {};
           tr.innerHTML = '<td><a href="#/workflows/' + esc(w.id) + '"><b>' + esc(w.name) + "</b></a>" +
             (w.lastChangeVia === "agent" ? ' <span class="pill" title="Agent sửa gần nhất">🤖</span>' : w.lastChangeVia === "mcp" ? ' <span class="pill" title="Ứng dụng AI ngoài sửa gần nhất">🔗 AI</span>' : "") +
-            '<div class="muted" style="font-size:.76rem">' + esc(w.description || "") + " · " + (w.stepCount || 0) + " bước · bản " + w.version + "</div></td>" +
+            '<div class="muted" style="font-size:.76rem">' + esc(w.description || "") + " · " + (w.stepCount || 0) + " bước · bản " + w.version + "</div>" + wfAgentLine(w) + "</td>" +
             '<td style="font-size:.8rem">' + trig + "</td>" +
             "<td>" + (w.enabled ? '<span class="pill ok">bật</span>' : '<span class="pill">tắt</span>') + "</td>" +
             "<td>" + (w.lastRunStatus ? wfPill(w.lastRunStatus) + ' <span class="muted" style="font-size:.75rem">' + esc(fmtTime(w.lastRunAt)) + "</span>" : '<span class="muted">—</span>') + "</td>" +
@@ -145,8 +147,9 @@ export const WORKFLOWS_UI = String.raw`
             '<td style="font-size:.78rem">' + (st.total || 0) + " lần" + (st.failed ? ' · <span class="err">' + st.failed + " lỗi</span>" : "") + "</td>";
           var td = el("td", { style: "white-space:nowrap" });
           var bOpen = el("button", { "class": "ghost sm" }, "✏️ Mở"); bOpen.onclick = function () { location.hash = "#/workflows/" + w.id; };
+          if (!w.canManage) bOpen.textContent = "👁 Xem";
           td.appendChild(bOpen);
-          if (wfCanEdit()) {
+          if (w.canManage) {
             var bRun = el("button", { "class": "ghost sm" }, "▶ Chạy"); bRun.onclick = function () { wfRunDialog(w, false, null, function () { load(); }); };
             var bTog = el("button", { "class": "ghost sm" }, w.enabled ? "Tắt" : "Bật");
             bTog.onclick = function () { api("/v1/workflows/" + w.id, { method: "PATCH", body: { enabled: !w.enabled } }).then(load).catch(function (e) { toast(e.message, 1); }); };
@@ -155,7 +158,7 @@ export const WORKFLOWS_UI = String.raw`
             bDup.onclick = function () {
               api("/v1/workflows/" + w.id).then(function (j2) {
                 var d = wfClone(j2.workflow.definition); d.name = d.name + " (bản sao)";
-                return api("/v1/workflows", { method: "POST", body: { definition: d, enabled: false } });
+                return api("/v1/workflows", { method: "POST", body: { definition: d, enabled: false, agentIds: w.agentIds || [] } });
               }).then(function (r) { toast("Đã nhân bản (đang tắt)"); location.hash = "#/workflows/" + r.workflow.id; }).catch(function (e) { toast(e.message, 1); });
             };
             var bExp = el("a", { "class": "ghost sm", href: "/v1/workflows/" + w.id + "/export", style: "padding:4px 8px;border:1px solid var(--border);border-radius:8px;text-decoration:none;font-size:.82rem" }, "⬇");
@@ -171,10 +174,42 @@ export const WORKFLOWS_UI = String.raw`
     load();
   };
 
+  // Dòng "thuộc agent nào" dưới tên quy trình / bảng
+  function wfAgentLine(w) {
+    var sug = (w.suggestedAgentIds || []).length;
+    var t = agentPills(w.agentIds) + (w.canManage === false || w.canWrite === false ? ' <span class="muted">chỉ xem – dùng chung</span>' : "") + (sug ? ' <span class="muted" title="Đoán theo kênh, bước agent và người tạo">gợi ý: ' + esc(w.suggestedAgentIds.map(agentLabel).join(", ")) + "</span>" : "");
+    return t ? '<div style="font-size:.76rem;margin-top:3px">' + t + "</div>" : "";
+  }
+  // Quản trị: gắn agent một lượt cho các quy trình chưa gắn, theo gợi ý của hệ thống
+  function wfSuggestButton(list, reload) {
+    var b = $("#wfSug"); if (!b) return;
+    var l = list.filter(function (w) { return (w.suggestedAgentIds || []).length; });
+    b.style.display = l.length ? "" : "none";
+    b.textContent = "🤖 Gắn agent theo gợi ý (" + l.length + ")";
+    b.onclick = function () {
+      var d = wfDlg(640, "<h3 style='margin:0 0 4px'>🤖 Gắn agent cho quy trình</h3><div class='muted' style='font-size:.82rem;line-height:1.5;margin-bottom:8px'>Người Vận hành bị giới hạn theo agent chỉ sửa được quy trình thuộc agent của họ. Quy trình chưa gắn agent là dùng chung, chỉ Quản trị và Vận hành toàn quyền sửa được. Bỏ tick quy trình nào muốn để dùng chung.</div>" +
+        "<div id='sgL' style='max-height:50vh;overflow:auto'></div><div id='sgE'></div><div class='dialog-actions'><button class='ghost' id='sgX'>Hủy</button><button id='sgOk'>Gắn</button></div>");
+      l.forEach(function (w, i) {
+        $("#sgL", d).appendChild(el("label", { style: "display:flex;gap:8px;align-items:center;opacity:1;margin:4px 0" }, "<input type='checkbox' data-i='" + i + "' checked style='width:auto'> <span><b>" + esc(w.name) + "</b> → " + agentPills(w.suggestedAgentIds) + "</span>"));
+      });
+      $("#sgX", d).onclick = d.closeNow;
+      $("#sgOk", d).onclick = function () {
+        var ops = Array.prototype.map.call(d.querySelectorAll("#sgL input:checked"), function (x) { var w = l[Number(x.getAttribute("data-i"))]; return api("/v1/workflows/" + w.id, { method: "PATCH", body: { agentIds: w.suggestedAgentIds } }); });
+        $("#sgOk", d).disabled = true;
+        Promise.all(ops).then(function () { d.closeNow(); toast("Đã gắn " + ops.length + " quy trình"); reload(); }).catch(function (e) { $("#sgOk", d).disabled = false; $("#sgE", d).innerHTML = '<span class="err">' + esc(e.message) + "</span>"; });
+      };
+    };
+  }
+  // Tạo quy trình: người bị giới hạn chọn agent trước
+  function wfCreate(body, done, fail) {
+    newItemAgents("Quy trình mới", function (ids) {
+      if (ids) body.agentIds = ids;
+      api("/v1/workflows", { method: "POST", body: body }).then(done).catch(fail || function (e) { toast(e.message, 1); });
+    });
+  }
   function wfCreateBlank() {
     var name = "Quy trình mới " + new Date().toLocaleString("vi-VN");
-    api("/v1/workflows", { method: "POST", body: { definition: { name: name, triggers: [{ type: "manual" }], steps: [] }, enabled: false } })
-      .then(function (r) { location.hash = "#/workflows/" + r.workflow.id; }).catch(function (e) { toast(e.message, 1); });
+    wfCreate({ definition: { name: name, triggers: [{ type: "manual" }], steps: [] }, enabled: false }, function (r) { location.hash = "#/workflows/" + r.workflow.id; });
   }
   function wfTemplates() {
     api("/v1/workflows/templates").then(function (j) {
@@ -183,7 +218,7 @@ export const WORKFLOWS_UI = String.raw`
       j.templates.forEach(function (t) {
         var b = el("button", null, "<b>" + esc(t.title) + "</b><span>" + esc(t.summary) + "</span>");
         b.onclick = function () {
-          api("/v1/workflows", { method: "POST", body: { template: t.key } }).then(function (r) { d.closeNow(); toast("Đã tạo từ mẫu"); location.hash = "#/workflows/" + r.workflow.id; }).catch(function (e) { toast(e.message, 1); });
+          wfCreate({ template: t.key }, function (r) { d.closeNow(); toast("Đã tạo từ mẫu"); location.hash = "#/workflows/" + r.workflow.id; });
         };
         $("#tp", d).appendChild(b);
       });
@@ -197,8 +232,8 @@ export const WORKFLOWS_UI = String.raw`
     $("#if", d).onchange = function (e) { var f = e.target.files[0]; if (!f) return; var r = new FileReader(); r.onload = function () { $("#it", d).value = String(r.result || ""); }; r.readAsText(f); };
     $("#ik", d).onclick = function () {
       var def; try { def = JSON.parse($("#it", d).value); } catch (e) { $("#ie", d).innerHTML = '<div class="err">JSON không hợp lệ: ' + esc(e.message) + "</div>"; return; }
-      api("/v1/workflows", { method: "POST", body: { definition: def, enabled: false } }).then(function (r) { d.closeNow(); location.hash = "#/workflows/" + r.workflow.id; })
-        .catch(function (e) { $("#ie", d).innerHTML = '<div class="wf-issues" style="white-space:pre-wrap">' + esc(e.message) + "</div>"; });
+      wfCreate({ definition: def, enabled: false }, function (r) { d.closeNow(); location.hash = "#/workflows/" + r.workflow.id; },
+        function (e) { $("#ie", d).innerHTML = '<div class="wf-issues" style="white-space:pre-wrap">' + esc(e.message) + "</div>"; });
     };
   }
   function wfSecrets() {
@@ -209,18 +244,20 @@ export const WORKFLOWS_UI = String.raw`
       "<div class='dialog-actions'><span id='sm' class='muted' style='flex:1'></span><button class='ghost' id='sc'>Đóng</button><button id='ss'>Lưu</button></div>");
     bindPwToggles(d);
     $("#sc", d).onclick = d.closeNow;
+    var known = {};
     var VIA = { workflow: "⚙️ quy trình", api: "🔑 API", dashboard: "👤 Dashboard" };
     function load() {
       api("/v1/secrets").then(function (j) {
         var box = $("#sl", d); box.innerHTML = "";
-        box.appendChild(table(["Tên", "Ghi chú", "Hạn dùng", "Quy trình ghi", "Cập nhật", ""], j.secrets, function (s) {
+        known = {}; j.secrets.forEach(function (s) { known[s.name] = true; });
+        box.appendChild(table(["Tên", "Ghi chú", "Thuộc agent", "Hạn dùng", "Quy trình ghi", "Cập nhật", ""], j.secrets, function (s) {
           var tr = el("tr");
           var exp = "";
           if (s.expiresAt) {
             var left = (new Date(s.expiresAt).getTime() - Date.now()) / 1000;
             exp = left <= 0 ? "<span class='pill bad'>đã hết hạn</span>" : "<span class='" + (left < 3600 ? "pill warn" : "muted") + "' style='font-size:.76rem'>" + esc(fmtTime(s.expiresAt)) + "</span>";
           }
-          tr.innerHTML = "<td><code>" + esc(s.name) + "</code>" + (s.version > 1 ? " <span class='muted' style='font-size:.7rem'>v" + s.version + "</span>" : "") + "</td><td class='muted' style='font-size:.8rem'>" + esc(s.note || "") + "</td><td>" + exp + "</td>";
+          tr.innerHTML = "<td><code>" + esc(s.name) + "</code>" + (s.version > 1 ? " <span class='muted' style='font-size:.7rem'>v" + s.version + "</span>" : "") + "</td><td class='muted' style='font-size:.8rem'>" + esc(s.note || "") + "</td><td style='font-size:.8rem'>" + agentPills(s.agentIds, "<span class='muted'>chung</span>") + "</td><td>" + exp + "</td>";
           var tw = el("td"); var cb = el("input", { type: "checkbox" }); cb.checked = !!s.workflowWritable;
           cb.onchange = function () { api("/v1/secrets", { method: "POST", body: { name: s.name, workflowWritable: cb.checked } }).then(function () { toast(cb.checked ? "Quy trình được ghi " + s.name : "Đã khóa ghi " + s.name); }).catch(function (e) { cb.checked = !cb.checked; toast(e.message, 1); }); };
           tw.appendChild(cb); tr.appendChild(tw);
@@ -228,6 +265,14 @@ export const WORKFLOWS_UI = String.raw`
           var td = el("td", { style: "white-space:nowrap" }); var b = el("button", { "class": "ghost sm" }, "Xóa");
           b.onclick = function () { if (confirm("Xóa khóa " + s.name + "? Quy trình đang dùng sẽ lỗi.")) api("/v1/secrets/" + encodeURIComponent(s.name), { method: "DELETE" }).then(load).catch(function (e) { toast(e.message, 1); }); };
           var e2 = el("button", { "class": "ghost sm" }, "Đổi"); e2.onclick = function () { $("#sn", d).value = s.name; $("#so", d).value = s.note || ""; $("#sw", d).checked = !!s.workflowWritable; $("#sv", d).focus(); };
+          if (isAdmin()) {
+            var e3 = el("button", { "class": "ghost sm", title: "Chọn agent được dùng khóa này" }, "🤖");
+            e3.onclick = function () {
+              pickAgents({ title: "Khóa " + s.name + " thuộc agent nào?", selected: s.agentIds, note: "Gắn agent thì chỉ quy trình của agent đó và người phụ trách agent đó dùng được. Không tick gì = dùng chung cả bộ phận.",
+                onOk: function (ids, close, fail) { api("/v1/secrets", { method: "POST", body: { name: s.name, agentIds: ids } }).then(function () { close(); toast("Đã lưu"); load(); }).catch(fail); } });
+            };
+            td.appendChild(e3); td.appendChild(document.createTextNode(" "));
+          }
           td.appendChild(e2); td.appendChild(document.createTextNode(" ")); td.appendChild(b); tr.appendChild(td); return tr;
         }));
       }).catch(function (e) { $("#sl", d).innerHTML = '<span class="err">' + esc(e.message) + "</span>"; });
@@ -235,8 +280,12 @@ export const WORKFLOWS_UI = String.raw`
     $("#ss", d).onclick = function () {
       var body = { name: $("#sn", d).value.trim().toUpperCase(), note: $("#so", d).value, workflowWritable: $("#sw", d).checked };
       if ($("#sv", d).value) body.value = $("#sv", d).value;
-      api("/v1/secrets", { method: "POST", body: body }).then(function () { $("#sv", d).value = ""; $("#sm", d).innerHTML = '<span class="ok">Đã lưu ' + esc(body.name) + "</span>"; load(); })
-        .catch(function (e) { $("#sm", d).innerHTML = '<span class="err">' + esc(e.message) + "</span>"; });
+      var send = function () {
+        api("/v1/secrets", { method: "POST", body: body }).then(function () { $("#sv", d).value = ""; $("#sm", d).innerHTML = '<span class="ok">Đã lưu ' + esc(body.name) + "</span>"; load(); })
+          .catch(function (e) { $("#sm", d).innerHTML = '<span class="err">' + esc(e.message) + "</span>"; });
+      };
+      if (known[body.name]) send();
+      else newItemAgents("Khóa " + (body.name || "mới"), function (ids) { if (ids) body.agentIds = ids; send(); });
     };
     load();
   }
@@ -311,7 +360,7 @@ export const WORKFLOWS_UI = String.raw`
         api("/v1/workflows/" + encodeURIComponent(id)),
         editable ? api("/v1/workflows/catalog").catch(function () { return {}; }) : Promise.resolve({})
       ]).then(function (res) {
-        S.wf = res[0].workflow; S.draft = wfClone(S.wf.definition); S.cat = res[1] || {};
+        S.wf = res[0].workflow; editable = wfCanEdit() && S.wf.canManage !== false; S.draft = wfClone(S.wf.definition); S.cat = res[1] || {};
         S.last = (res[0].lastRun && res[0].lastRun.steps) || {};
         if (id !== S.wf.id) { id = S.wf.id; history.replaceState(null, "", "#/workflows/" + id); }
         setDirty(false); renderTop(); renderBanner(); renderLeft(); renderRight();
@@ -348,6 +397,7 @@ export const WORKFLOWS_UI = String.raw`
 
     function renderBanner() {
       bannerBox.innerHTML = "";
+      if (wfCanEdit() && !editable) bannerBox.appendChild(el("div", { "class": "wf-banner" }, "👁 Chỉ xem — quy trình này dùng chung với agent ngoài phạm vi của bạn. Muốn sửa riêng thì nhờ người Quản trị gắn quy trình cho agent của bạn."));
       if (S.wf.lastChangeVia === "agent" || S.wf.lastChangeVia === "mcp") {
         var b = el("div", { "class": "wf-banner" }, (S.wf.lastChangeVia === "agent" ? "🤖 Agent" : "🔗 Ứng dụng AI bên ngoài") + " vừa sửa quy trình này (bản " + S.wf.version + "). ");
         var v = el("button", { "class": "ghost sm" }, "Xem phiên bản / hoàn về"); v.onclick = openVersions; b.appendChild(v);
@@ -1103,6 +1153,16 @@ export const WORKFLOWS_UI = String.raw`
       var ne = st.notifyOnError || {};
       field(b, "Kênh", ne, "channel", { kind: "select", options: channelOptions(), onChange: function () { if (ne.channel) st.notifyOnError = ne; else delete st.notifyOnError; renderRight(); } });
       if (ne.channel) field(b, "Gửi tới", ne, "to", { list: chatList(ne.channel), hint: toHint(ne.channel) });
+      b.appendChild(el("h4", { style: "margin:14px 0 4px;font-size:.85rem" }, "Thuộc agent"));
+      b.appendChild(el("div", null, agentPills(S.wf.agentIds, "<span class='muted'>Dùng chung cả bộ phận</span>")));
+      if (editable) {
+        var ab = el("button", { "class": "ghost sm", style: "margin-top:6px" }, "🤖 Đổi agent");
+        ab.onclick = function () {
+          pickAgents({ title: "Quy trình thuộc agent nào?", selected: S.wf.agentIds, min: isScoped() ? 1 : 0, note: "Người Vận hành phụ trách agent được tick sẽ sửa và chạy được quy trình này. Không tick gì = dùng chung, người bị giới hạn theo agent không thấy.",
+            onOk: function (ids, close, fail) { api("/v1/workflows/" + id, { method: "PATCH", body: { agentIds: ids } }).then(function (r) { S.wf = r.workflow; close(); toast("Đã lưu"); renderRight(); }).catch(fail); } });
+        };
+        b.appendChild(ab);
+      }
       if (state.me && state.me.role === "ws_admin") {
         var ob = el("button", { "class": "ghost sm", style: "margin-top:12px" }, "👤 Đổi người sở hữu (lần chạy mang quyền người này)");
         ob.onclick = function () {

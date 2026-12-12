@@ -110,11 +110,14 @@ export const DATABASE_UI = String.raw`
     };
     $("#tok", d).onclick = function () {
       var s = spec();
-      $("#tok", d).disabled = true;
-      api("/v1/db/tables", { method: "POST", body: s }).then(function () {
-        d.closeNow(); toast("Đã tạo bảng " + s.name);
-        if (opts.onDone) opts.onDone(s.name, cols.filter(function (c) { return c.name; }));
-      }).catch(function (e) { $("#tok", d).disabled = false; $("#terr", d).innerHTML = "<div class='err'>" + esc(e.message) + "</div>"; });
+      newItemAgents("Bảng mới", function (ids) {
+        if (ids) s.agentIds = ids;
+        $("#tok", d).disabled = true;
+        api("/v1/db/tables", { method: "POST", body: s }).then(function () {
+          d.closeNow(); toast("Đã tạo bảng " + s.name);
+          if (opts.onDone) opts.onDone(s.name, cols.filter(function (c) { return c.name; }));
+        }).catch(function (e) { $("#tok", d).disabled = false; $("#terr", d).innerHTML = "<div class='err'>" + esc(e.message) + "</div>"; });
+      });
     };
     if (opts.sample !== undefined) {
       api("/v1/db/suggest-columns", { method: "POST", body: { sample: opts.sample } }).then(function (r) {
@@ -132,6 +135,7 @@ export const DATABASE_UI = String.raw`
     var m = page("🗃️ Dữ liệu", "CSDL riêng của workspace — bảng PostgreSQL thật dùng chung cho quy trình (bước Cơ sở dữ liệu), agent khi chat (tool db_query), API /v1/db và AI bên ngoài qua MCP.");
     var D = { schema: null, sel: decodeURIComponent((location.hash.split("?")[0].split("/")[2] || "")), tab: "data", offset: 0, order: "", q: "", col: "" };
     var canWrite = dbCanWrite();
+    var limited = isScoped();
     var grid = el("div", { "class": "db-grid" }); m.appendChild(grid);
     var left = el("div", { "class": "card" }); var right = el("div", { "class": "card", style: "min-width:0" });
     grid.appendChild(left); grid.appendChild(right);
@@ -156,12 +160,14 @@ export const DATABASE_UI = String.raw`
       var list = el("div", { "class": "db-tlist", style: "margin-top:6px" });
       s.tables.forEach(function (t) {
         var a = el("a", { "class": t.name === D.sel ? "active" : "" }, "<span>" + (t.kind === "table" ? "▦ " : "👁 ") + esc(t.name) + "</span><span class='muted'>" + t.rowsEstimate + "</span>");
+        if ((t.agentIds || []).length || t.canWrite === false) a.firstChild.innerHTML += "<div class='muted' style='font-size:.7rem'>" + (t.canWrite === false ? "chỉ xem · " : "") + "🤖 " + esc((t.agentIds || []).map(agentLabel).join(", ") || "chung") + "</div>";
         a.title = t.comment || ""; a.onclick = function () { go(t.name); }; list.appendChild(a);
       });
       if (!s.tables.length) list.appendChild(el("div", { "class": "muted", style: "font-size:.82rem;line-height:1.6" }, "Chưa có bảng nào.<br>Tạo bằng nút trên, hoặc nhờ agent: <i>“tạo bảng lưu đơn hàng gồm mã đơn, khách, tổng tiền”</i>."));
       left.appendChild(list);
       var tools = el("div", { style: "margin-top:12px;display:flex;flex-direction:column;gap:4px" });
       [["sql", "⌨ Chạy SQL"], ["audit", "🕘 Lịch sử thay đổi"], ["snap", "💾 Sao lưu & khôi phục"]].forEach(function (x) {
+        if (limited && x[0] === "audit") return;
         var a = el("a", { "class": "ghost", style: "cursor:pointer;font-size:.84rem" }, esc(x[1])); a.onclick = function () { D.tab = x[0]; renderRight(); }; tools.appendChild(a);
       });
       left.appendChild(tools);
@@ -173,6 +179,7 @@ export const DATABASE_UI = String.raw`
       var tabs = el("div", { "class": "db-tabs" });
       var TABS = t ? [["data", "Dữ liệu"], ["struct", "Cấu trúc"], ["sql", "SQL"], ["audit", "Lịch sử"], ["snap", "Sao lưu"]] : [["sql", "SQL"], ["audit", "Lịch sử"], ["snap", "Sao lưu"]];
       if (!t && (D.tab === "data" || D.tab === "struct")) D.tab = "sql";
+      if (limited) { TABS = TABS.filter(function (x) { return x[0] !== "audit"; }); if (D.tab === "audit") D.tab = t ? "data" : "sql"; }
       TABS.forEach(function (x) { var b = el("button", { "class": "ghost" + (D.tab === x[0] ? " on" : "") }, esc(x[1])); b.onclick = function () { D.tab = x[0]; renderRight(); }; tabs.appendChild(b); });
       if (t) right.appendChild(el("h3", { style: "margin:0 0 2px" }, "▦ " + esc(t.name) + (t.kind !== "table" ? " <span class='pill'>" + esc(t.kind) + "</span>" : "")));
       if (t && t.comment) right.appendChild(el("div", { "class": "muted", style: "font-size:.82rem;margin-bottom:6px" }, esc(t.comment)));
@@ -191,6 +198,7 @@ export const DATABASE_UI = String.raw`
       return null;
     }
     function renderData(box, t) {
+      var canWrite = dbCanWrite() && t.canWrite !== false;
       var bar = el("div", { "class": "db-bar" });
       var colSel = el("select", { style: "max-width:160px" }); t.columns.forEach(function (c) { var o = el("option", { value: c.name }, esc(c.name)); if (c.name === D.col) o.selected = true; colSel.appendChild(o); });
       var qi = el("input", { placeholder: "lọc: chứa…", style: "width:160px" }); qi.value = D.q;
@@ -299,6 +307,18 @@ export const DATABASE_UI = String.raw`
     }
 
     function renderStruct(box, t) {
+      var canWrite = dbCanWrite() && t.canWrite !== false;
+      var ag = el("div", { style: "font-size:.84rem;margin-bottom:8px" }, "<b>Thuộc agent:</b> " + agentPills(t.agentIds, "<span class='muted'>dùng chung cả bộ phận</span>") +
+        ((t.suggestedAgentIds || []).length ? " <span class='muted'>— gợi ý: " + esc(t.suggestedAgentIds.map(agentLabel).join(", ")) + "</span>" : "") + " ");
+      if (isAdmin() && t.kind === "table") {
+        var agb = el("button", { "class": "ghost sm" }, "🤖 Đổi");
+        agb.onclick = function () {
+          pickAgents({ title: "Bảng " + t.name + " thuộc agent nào?", selected: (t.agentIds || []).length ? t.agentIds : (t.suggestedAgentIds || []), note: "Người Vận hành bị giới hạn chỉ đọc, ghi được bảng thuộc agent của họ. Không tick gì = bảng dùng chung, chỉ Quản trị và Vận hành toàn quyền dùng.",
+            onOk: function (ids, close, fail) { api("/v1/db/tables/" + encodeURIComponent(t.name) + "/agents", { method: "PUT", body: { agentIds: ids } }).then(function () { close(); toast("Đã lưu"); load(true); }).catch(fail); } });
+        };
+        ag.appendChild(agb);
+      }
+      box.appendChild(ag);
       var u = (D.schema.usage || {})[t.name] || [];
       var ub = el("div", { style: "margin-bottom:10px;font-size:.84rem" });
       ub.innerHTML = "<b>Dùng bởi:</b> " + (u.length ? u.map(function (x) { return "<a href='#/workflows/" + esc(x.workflowId) + "'>⚙️ " + esc(x.name) + "</a> <span class='muted'>(" + (x.writes ? "ghi" : "") + (x.writes && x.reads ? ", " : "") + (x.reads ? "đọc" : "") + ")</span>"; }).join(" · ") : "<span class='muted'>chưa quy trình nào (agent/API vẫn có thể dùng)</span>");
@@ -398,7 +418,7 @@ export const DATABASE_UI = String.raw`
       api("/v1/db/snapshots").then(function (j) {
         box.innerHTML = "";
         box.appendChild(el("div", { "class": "muted", style: "font-size:.8rem;margin-bottom:8px;line-height:1.6" }, "Mỗi ngày tự chụp toàn bộ bảng (giữ " + j.keep + " bản gần nhất; CSDL lớn hơn " + j.maxMb + " MB thì không chụp — dùng <code>sudo penai backup</code>). Khôi phục một bảng = thay toàn bộ dữ liệu hiện tại của bảng đó bằng dữ liệu trong bản chụp; bảng đã xóa thì tạo lại."));
-        if (canWrite) { var b = el("button", { "class": "sm", style: "margin-bottom:8px" }, "💾 Chụp ngay"); b.onclick = function () { b.disabled = true; api("/v1/db/snapshots", { method: "POST" }).then(function (r) { toast(r.skipped ? r.skipped : "Đã chụp " + r.tables + " bảng"); renderSnap(box); }).catch(function (e) { b.disabled = false; toast(e.message, 1); }); }; box.appendChild(b); }
+        if (canWrite && !limited) { var b = el("button", { "class": "sm", style: "margin-bottom:8px" }, "💾 Chụp ngay"); b.onclick = function () { b.disabled = true; api("/v1/db/snapshots", { method: "POST" }).then(function (r) { toast(r.skipped ? r.skipped : "Đã chụp " + r.tables + " bảng"); renderSnap(box); }).catch(function (e) { b.disabled = false; toast(e.message, 1); }); }; box.appendChild(b); }
         box.appendChild(table(["Lúc chụp", "Loại", "Bảng (số dòng)", "Dung lượng", ""], j.snapshots, function (s) {
           var tr = el("tr");
           tr.innerHTML = "<td style='font-size:.8rem;white-space:nowrap'>" + esc(fmtTime(s.takenAt)) + "</td><td style='font-size:.78rem'>" + (s.manual ? "chụp tay" : "tự động") + "</td><td style='font-size:.78rem'>" + (s.tables || []).map(function (t) { return esc(t.name) + " (" + t.rows + ")"; }).join(", ") + "</td><td class='muted' style='font-size:.76rem'>" + dbMb(s.sizeBytes) + "</td>";

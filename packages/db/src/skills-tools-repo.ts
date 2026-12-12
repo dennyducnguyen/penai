@@ -2,6 +2,7 @@ import { and, desc, eq, sql } from "drizzle-orm";
 import type { WorkspaceContext } from "@penai/shared";
 import type { Db } from "./client.js";
 import { withWorkspace } from "./context.js";
+import { canEditSomeAgents, ownsAllAgents } from "./agent-scope.js";
 import {
   skills,
   skillAgentGrants,
@@ -359,6 +360,11 @@ export async function agentCanManageSkill(
   agentId: string,
   skillId: string,
 ): Promise<boolean> {
+  // Người đang chat bị giới hạn theo agent: skill phải thuộc riêng các agent của họ
+  if (ctx.agentIds !== undefined) {
+    const s = (await withWorkspace(db, ctx, (tx) => tx.select({ v: skills.visibility }).from(skills).where(eq(skills.id, skillId)).limit(1)))[0];
+    if (!canEditSomeAgents(ctx) || s?.v !== "granted" || !ownsAllAgents(ctx, (await listSkillGrantMap(db, ctx)).get(skillId) ?? [])) return false;
+  }
   const rows = await withWorkspace(db, ctx, (tx) =>
     tx
       .select({ id: skillAgentGrants.id })
@@ -530,6 +536,16 @@ export async function listAgentsWithSkillGrant(
   });
 }
 
+/** Skill → các agent được cấp (một lần đọc cho cả trang). */
+export async function listSkillGrantMap(db: Db, ctx: WorkspaceContext): Promise<Map<string, string[]>> {
+  const rows = await withWorkspace(db, ctx, (tx) =>
+    tx.select({ skillId: skillAgentGrants.skillId, agentId: skillAgentGrants.agentId }).from(skillAgentGrants),
+  );
+  const out = new Map<string, string[]>();
+  for (const r of rows) out.set(r.skillId, [...(out.get(r.skillId) ?? []), r.agentId]);
+  return out;
+}
+
 // ===== Custom tools =====
 
 export interface EnabledCustomTool {
@@ -628,6 +644,7 @@ export async function createMcpServer(
     args?: string[];
     url?: string;
     envEncrypted?: string;
+    description?: string;
   },
 ): Promise<McpServerRow> {
   const rows = await withWorkspace(db, ctx, (tx) =>
@@ -641,6 +658,7 @@ export async function createMcpServer(
         args: input.args ?? [],
         url: input.url ?? null,
         envEncrypted: input.envEncrypted ?? null,
+        description: input.description ?? "",
       })
       .returning(),
   );
@@ -664,6 +682,8 @@ export async function updateMcpServer(
     url?: string | null;
     envEncrypted?: string | null;
     resetOauth?: boolean;
+    description?: string;
+    pinnedTools?: string[];
   },
 ): Promise<McpServerRow | null> {
   const patch: Partial<typeof mcpServers.$inferInsert> = {};
@@ -674,6 +694,8 @@ export async function updateMcpServer(
   if (input.url !== undefined) patch.url = input.url;
   if (input.envEncrypted !== undefined) patch.envEncrypted = input.envEncrypted;
   if (input.resetOauth) patch.oauthEncrypted = null;
+  if (input.description !== undefined) patch.description = input.description;
+  if (input.pinnedTools !== undefined) patch.pinnedTools = input.pinnedTools;
   if (Object.keys(patch).length === 0) {
     const rows = await withWorkspace(db, ctx, (tx) => tx.select().from(mcpServers).where(eq(mcpServers.id, id)));
     return rows[0] ?? null;

@@ -33,6 +33,7 @@ import {
   grantSkillToAgent,
   listEnabledCustomToolsByWorkspace,
   listMcpAccessForAgent,
+  listMcpServers,
   listMcpUserAccess,
   createPublishedFile,
   saveLandingPage,
@@ -80,6 +81,7 @@ import {
   type ProviderRegistry,
 } from "@penai/providers";
 import {
+  applyMcpGateway,
   createDefaultToolRegistry,
   buildCustomTool,
   ensureWorkDirs,
@@ -126,7 +128,7 @@ export interface RuntimeDeps {
  *   là veto; tool_allow thu hẹp (giao với allow của agent); tool_deny luôn thắng.
  * - Mọi lỗi DB → Map rỗng (fail-closed).
  */
-async function computeMcpAccess(
+export async function computeMcpAccess(
   rt: RuntimeDeps,
   ctx: WorkspaceContext,
   agentId?: string,
@@ -791,6 +793,19 @@ return res.text || "(agent không trả về nội dung)";
       })
     : undefined;
 
+  // Nhiều tool MCP: thay bằng mcp_tools + mcp_call (chọn MCP trước, tool sau)
+  let mcpGatewayPrompt: string | null = null;
+  if (rt.mcp && agentId && tools.list().some((t) => t.name.startsWith("mcp__"))) {
+    const [access, rows] = await Promise.all([
+      computeMcpAccess(rt, ctx, agentId, opts.skipUserMcpLayer ? undefined : opts.userKey),
+      listMcpServers(db, ctx).catch(() => []),
+    ]);
+    const hints = new Map(
+      rows.map((r) => [r.id, { description: r.description, pinnedTools: Array.isArray(r.pinnedTools) ? (r.pinnedTools as string[]) : [] }]),
+    );
+    mcpGatewayPrompt = applyMcpGateway(tools, rt.mcp.gatewayServers(ctx.workspaceId, access, hints));
+  }
+
   return {
     provider,
     tools,
@@ -1306,7 +1321,8 @@ return res.text || "(agent không trả về nội dung)";
               const server = t.name.split("__")[1] ?? "?";
               mcpByServer.set(server, (mcpByServer.get(server) ?? 0) + 1);
             }
-            if (mcpByServer.size) {
+            if (mcpGatewayPrompt) parts.push(mcpGatewayPrompt);
+            else if (mcpByServer.size) {
               parts.push(
                 "# Tool MCP (tích hợp ngoài)\n" +
                   "Các tool tên dạng mcp__<server>__<tool> đến từ MCP server: " +

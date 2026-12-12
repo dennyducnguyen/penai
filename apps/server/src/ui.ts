@@ -432,6 +432,40 @@ export const INDEX_HTML = `<!doctype html>
   window.__api = api;
   function isMember() { return !!(state.me && state.me.role === "member"); }
   function isAdmin() { return !!(state.me && state.me.role === "ws_admin"); }
+  // Vai trò Vận hành chỉ phụ trách vài agent (Người dùng → Phạm vi agent)
+  function isScoped() { return !!(state.me && state.me.role === "operator" && state.me.agentScope === "selected"); }
+  function canOperate() { return !!(state.me && (state.me.role === "ws_admin" || state.me.role === "operator")); }
+  function canEditAgents() { return isAdmin() || !!(state.me && state.me.role === "operator" && state.me.canEditAgents); }
+  function agentLabel(id) { var l = state.agents || []; for (var i = 0; i < l.length; i++) if (l[i].id === id) return l[i].name; return String(id).slice(0, 6); }
+  function agentPills(ids, none) {
+    return (ids || []).length ? ids.map(function (id) { return '<span class="pill">🤖 ' + esc(agentLabel(id)) + "</span>"; }).join(" ") : (none || "");
+  }
+  // Hộp tick chọn agent. o = { title, note, selected, min, okLabel, onOk(ids, close, fail) }
+  function pickAgents(o) {
+    var d = modal("wf-dlg"); d.style.width = "520px"; d.style.maxWidth = "96vw"; d.style.padding = "18px";
+    d.innerHTML = "<h3 style='margin:0 0 6px'>" + esc(o.title) + "</h3>" + (o.note ? "<div class='muted' style='font-size:.82rem;line-height:1.5;margin-bottom:8px'>" + esc(o.note) + "</div>" : "") +
+      "<div class='agent-checks' id='pkL'></div><div id='pkE' style='margin-top:6px'></div><div class='dialog-actions'><button class='ghost' id='pkX'>Hủy</button><button id='pkOk'>" + esc(o.okLabel || "Lưu") + "</button></div>";
+    var sel = o.selected || [];
+    (state.agents || []).forEach(function (a) {
+      var lb = el("label"); var cb = el("input", { type: "checkbox", value: a.id }); cb.checked = sel.indexOf(a.id) >= 0;
+      lb.appendChild(cb); lb.appendChild(document.createTextNode(a.name)); $("#pkL", d).appendChild(lb);
+    });
+    $("#pkX", d).onclick = d.closeNow;
+    $("#pkOk", d).onclick = function () {
+      var ids = Array.prototype.map.call(d.querySelectorAll("#pkL input:checked"), function (x) { return x.value; });
+      if (o.min && ids.length < o.min) { $("#pkE", d).innerHTML = '<span class="err">Chọn ít nhất ' + o.min + " agent</span>"; return; }
+      $("#pkOk", d).disabled = true;
+      o.onOk(ids, d.closeNow, function (e) { $("#pkOk", d).disabled = false; $("#pkE", d).innerHTML = '<span class="err">' + esc(e.message) + "</span>"; });
+    };
+    d.showModal();
+  }
+  // Người bị giới hạn tạo thứ gì cũng phải gắn vào agent của mình; một agent thì tự chọn
+  function newItemAgents(what, cb) {
+    if (!isScoped()) return cb(undefined);
+    var l = state.agents || [];
+    if (l.length === 1) return cb([l[0].id]);
+    pickAgents({ title: what + " dùng cho agent nào?", okLabel: "Tiếp tục", min: 1, onOk: function (ids, close) { close(); cb(ids); } });
+  }
 
   // ===== Sidebar =====
   var NAV = [
@@ -441,7 +475,7 @@ export const INDEX_HTML = `<!doctype html>
     { id: "inbox", icon: "📥", label: "Inbox" },
     { grp: "Cấu hình" },
     { id: "agents", icon: "🤖", label: "Agents" },
-    { id: "providers", icon: "🔌", label: "Providers" },
+    { id: "providers", icon: "🔌", label: "Providers", full: true },
     { id: "channels", icon: "📡", label: "Channels" },
     { id: "cron", icon: "⏰", label: "Cron & lịch hẹn" },
     { id: "workflows", icon: "⚙️", label: "Quy trình" },
@@ -451,20 +485,20 @@ export const INDEX_HTML = `<!doctype html>
     { grp: "Năng lực" },
     { id: "memory", icon: "🧠", label: "Memory" },
     { id: "skills", icon: "📚", label: "Skills" },
-    { id: "tools", icon: "🛠️", label: "Custom Tools" },
-    { id: "mcp", icon: "🧩", label: "MCP" },
+    { id: "tools", icon: "🛠️", label: "Custom Tools", full: true },
+    { id: "mcp", icon: "🧩", label: "MCP", full: true },
     { id: "mcpserver", icon: "🔗", label: "Kết nối AI bên ngoài" },
     { id: "browser", icon: "🌐", label: "Trình duyệt", admin: true },
-    { id: "vault", icon: "🗄️", label: "Kho tri thức (Vault)" },
+    { id: "vault", icon: "🗄️", label: "Kho tri thức (Vault)", full: true },
     { id: "library", icon: "📁", label: "Thư viện file" },
-    { id: "kg", icon: "🕸️", label: "Knowledge Graph" },
+    { id: "kg", icon: "🕸️", label: "Knowledge Graph", full: true },
     { grp: "Vận hành" },
     { id: "sessions", icon: "🗂️", label: "Sessions" },
-    { id: "hooks", icon: "🪝", label: "Hooks" },
-    { id: "webhooks", icon: "🔗", label: "Webhooks" },
+    { id: "hooks", icon: "🪝", label: "Hooks", full: true },
+    { id: "webhooks", icon: "🔗", label: "Webhooks", full: true },
     { id: "contacts", icon: "📇", label: "Contacts" },
-    { id: "traces", icon: "📈", label: "Traces" },
-    { id: "audit", icon: "📋", label: "Audit log" },
+    { id: "traces", icon: "📈", label: "Traces", full: true },
+    { id: "audit", icon: "📋", label: "Audit log", full: true },
     { id: "usage", icon: "💳", label: "Usage" },
   ];
   // Điện thoại: thanh trên ẩn nút tài khoản → đưa vào cuối ngăn kéo menu
@@ -488,7 +522,7 @@ export const INDEX_HTML = `<!doctype html>
     var pendingGrp = null;
     NAV.forEach(function (n) {
       if (n.grp) { pendingGrp = n.grp; return; }
-      if (n.admin && !isAdmin()) return;
+      if ((n.admin && !isAdmin()) || (n.full && isScoped())) return;
       if (n.id === "inbox" && !(state.inboxChannels || []).length) return;
       if (pendingGrp) { nav.appendChild(el("div", { "class": "grp" }, pendingGrp)); pendingGrp = null; }
       var a = el("a", { href: "#/" + n.id, "class": cur === n.id ? "active" : "" }, n.icon + " <span>" + n.label + "</span>");
@@ -640,6 +674,12 @@ export const INDEX_HTML = `<!doctype html>
       quick.appendChild(el("a", { href: "#/" + q[0] }, "<span>" + q[1] + "</span>" + esc(q[2])));
     });
     m.appendChild(quick);
+    if (isScoped()) {
+      var sc = card(m, "Agent bạn phụ trách");
+      sc.style.marginBottom = "14px";
+      sc.appendChild(el("div", null, agentPills((state.agents || []).map(function (a) { return a.id; }), '<span class="err">Chưa được giao agent nào — báo người Quản trị.</span>')));
+      sc.appendChild(el("div", { "class": "muted", style: "font-size:.82rem;margin-top:6px" }, "Bạn quản lý cấu hình, skill, thư viện file, lịch, trí nhớ, quy trình, dữ liệu và contact của các agent này. Phần dùng chung với agent khác chỉ xem."));
+    }
     var grid = el("div", { "class": "stats" }); m.appendChild(grid);
     var items = [
       ["agents", "Agents", "/v1/agents", "agents", "agents"],
@@ -650,6 +690,7 @@ export const INDEX_HTML = `<!doctype html>
       ["hooks", "Hooks", "/v1/hooks", "hooks", "hooks"],
       ["traces", "Traces", "/v1/traces", "traces", "traces"],
     ];
+    if (isScoped()) items = items.filter(function (it) { return it[0] !== "hooks" && it[0] !== "traces"; });
     items.forEach(function (it) {
       var s = el("div", { "class": "stat link" }); s.appendChild(el("div", { "class": "n", id: "stat-" + it[0] }, "…"));
       s.appendChild(el("div", { "class": "l" }, it[1])); grid.appendChild(s);
@@ -709,7 +750,7 @@ export const INDEX_HTML = `<!doctype html>
       '<div class="row"><select id="nProv" style="flex:1"></select><select id="nModel" style="flex:2"></select><input id="nModelFree" placeholder="hoặc gõ model id" style="flex:1"></div>' +
       '<div class="muted" style="font-size:.75rem">Chọn provider rồi chọn model trong danh sách; provider không liệt kê model thì gõ tay (vd gpt-5.5).</div>' +
       '<div class="row" style="margin-top:10px"><div><label>Thinking (suy luận)</label><select id="nThink"><option value="off">off — nhanh nhất</option><option value="minimal">minimal</option><option value="low">low</option><option value="medium">medium — cân bằng</option><option value="high">high — kỹ nhất</option></select></div>' +
-      '<div><label>Max vòng lặp tool</label><input id="nIter" type="number" value="10" min="1" max="50" style="width:90px"></div></div>' +
+      '<div><label>Max vòng lặp tool</label><input id="nIter" type="number" value="50" min="1" max="100" style="width:90px"></div></div>' +
       '<label style="display:flex;align-items:center;gap:7px;margin-top:10px"><input id="nWsMem" type="checkbox" checked style="flex:0"> Dùng Workspace Semantic <span class="muted">— kiến thức chung của workspace</span></label>' +
       '<label style="margin-top:10px">System prompt (tính cách, nhiệm vụ, quy tắc trả lời)</label>' +
       '<textarea id="nPrompt" rows="10" style="width:100%;font-size:.85rem" placeholder="Ví dụ:&#10;Bạn là trợ lý kinh doanh của công ty ABC.&#10;- Trả lời tiếng Việt, ngắn gọn, thân thiện.&#10;- Khi khách hỏi giá: tra tài liệu trong Vault trước.&#10;- Không hứa hẹn điều chưa chắc chắn."></textarea>' +
@@ -733,7 +774,7 @@ export const INDEX_HTML = `<!doctype html>
       if (!model) errs.push("chọn hoặc gõ model");
       if (errs.length) { $("#nMsg", dlg).innerHTML = '<span class="err">' + esc(errs.join(" · ")) + "</span>"; return; }
       $("#nMsg", dlg).textContent = "Đang tạo...";
-      api("/v1/agents", { method: "POST", body: { key: key, name: name, provider: $("#nProv", dlg).value, model: model, systemPrompt: $("#nPrompt", dlg).value, maxIterations: parseInt($("#nIter", dlg).value, 10) || 10, workspaceMemoryEnabled: $("#nWsMem", dlg).checked } })
+      api("/v1/agents", { method: "POST", body: { key: key, name: name, provider: $("#nProv", dlg).value, model: model, systemPrompt: $("#nPrompt", dlg).value, maxIterations: parseInt($("#nIter", dlg).value, 10) || 50, workspaceMemoryEnabled: $("#nWsMem", dlg).checked } })
         .then(function (r) {
           var think = $("#nThink", dlg).value;
           var after = think !== "off" ? api("/v1/agents/" + r.agent.id, { method: "PATCH", body: { thinkingLevel: think } }) : Promise.resolve();
@@ -747,7 +788,8 @@ export const INDEX_HTML = `<!doctype html>
     var m = page("Agents", "Trợ lý AI trong workspace — mỗi agent có model, system prompt và quyền riêng");
     var top = card(m);
     top.innerHTML = '<div class="row" style="justify-content:space-between;align-items:center"><span class="muted">Tạo agent mới rồi gắn vào kênh chat, hoặc bấm "Cấu hình" để sửa agent có sẵn.</span><button id="aOpen">＋ Tạo agent</button></div>';
-    $("#aOpen").onclick = function () { openAgentCreate(function () { load(); refreshAgents(); }); };
+    if (!isAdmin()) top.innerHTML = '<span class="muted">' + (canEditAgents() ? "Bấm «Cấu hình» để sửa tên, model, prompt, skill của agent. Tạo / xóa agent, bật tắt tool và cấp MCP do người Quản trị làm." : "Bạn đang có quyền xem. Muốn sửa cấu hình agent, nhờ người Quản trị bật «Được sửa cấu hình agent» cho tài khoản.") + "</span>";
+    if ($("#aOpen")) $("#aOpen").onclick = function () { openAgentCreate(function () { load(); refreshAgents(); }); };
     var listC = card(m, "Danh sách");
 
     // Dialog cấu hình chi tiết agent: thinking, vòng lặp, tools, skills, fallback
@@ -759,23 +801,23 @@ export const INDEX_HTML = `<!doctype html>
         '<label style="margin-top:8px">Model</label>' +
         '<div class="row"><select id="dProv" style="flex:1"></select><select id="dModel" style="flex:2"></select><input id="dModelFree" placeholder="hoặc gõ model id" style="flex:1"></div>' +
         '<div class="row" style="margin-top:8px"><span class="muted">Thinking:</span><select id="dThink"><option>off</option><option>minimal</option><option>low</option><option>medium</option><option>high</option></select>' +
-        '<span class="muted">Max vòng lặp:</span><input id="dIter" type="number" min="1" max="50" style="width:80px;flex:0"></div>' +
+        '<span class="muted">Max vòng lặp:</span><input id="dIter" type="number" min="1" max="100" style="width:80px;flex:0"></div>' +
         '<label style="display:flex;align-items:center;gap:7px;margin-top:9px"><input id="dWsMem" type="checkbox" style="flex:0"> Dùng Workspace Semantic <span class="muted">— tắt nếu agent không được dùng kiến thức chung</span></label>' +
         '<label style="display:flex;align-items:center;gap:7px;margin-top:6px"><input id="dLibW" type="checkbox" style="flex:0"> Cho agent ghi vào Thư viện file của mình <span class="muted">— mặc định chỉ đọc · <a href="#/library?agent=' + esc(a.id) + '" id="dLibLink">mở thư viện của agent</a></span></label>' +
         '<div id="dBrWrap" hidden><label>Hồ sơ trình duyệt <span class="muted">— cookie đăng nhập sẵn cho tool browser (quản lý ở <a href="#/browser" id="dBrLink">Trình duyệt</a>)</span></label><select id="dBr" style="width:100%"><option value="">(trình duyệt trống — không đăng nhập sẵn)</option></select></div>' +
         '<label>System prompt</label><textarea id="dPrompt" rows="8" style="width:100%;font-size:.85rem"></textarea>' +
         '<label>Model dự phòng <span class="muted">— model chính lỗi, hết hạn mức hoặc quá tải thì thử lần lượt từ trên xuống</span></label>' +
         '<div id="dFbList"></div><div><button class="ghost" id="dFbAdd" type="button">＋ Thêm model dự phòng</button></div>' +
-        '<label>Tools (bỏ tick = tắt cho agent này)</label><div id="dTools" class="row" style="max-height:150px;overflow:auto"></div>' +
         '<label>Skills được cấp (grant riêng cho agent — skill phạm vi "granted" chỉ agent được cấp mới thấy)</label><div id="dSkills" style="max-height:170px;overflow:auto"></div>' +
-        '<label>MCP servers được cấp (server phạm vi "granted" chỉ agent được cấp mới dùng tool)</label><div id="dMcp" style="max-height:170px;overflow:auto"></div>' +
+        '<div id="dAdm"><label>Tools (bỏ tick = tắt cho agent này)</label><div id="dTools" class="row" style="max-height:150px;overflow:auto"></div>' +
+        '<label>MCP servers được cấp (server phạm vi "granted" chỉ agent được cấp mới dùng tool)</label><div id="dMcp" style="max-height:170px;overflow:auto"></div></div>' +
         '<div class="row" style="margin-top:12px"><button id="dSave">Lưu</button><button class="ghost" id="dClose">Đóng</button><span id="dMsg" class="muted"></span></div>';
       document.body.appendChild(dlg);
       dlg.showModal();
       wireModelPicker(dlg, "#dProv", "#dModel", "#dModelFree", { provider: a.provider, model: a.model });
       $("#dName", dlg).value = a.name || "";
       $("#dThink", dlg).value = a.thinkingLevel || "off";
-      $("#dIter", dlg).value = a.maxIterations || 10;
+      $("#dIter", dlg).value = a.maxIterations || 50;
       $("#dWsMem", dlg).checked = a.workspaceMemoryEnabled !== false;
       $("#dLibW", dlg).checked = a.libraryWritable === true;
       $("#dLibLink", dlg).onclick = function () { dlg.close(); dlg.remove(); };
@@ -803,7 +845,8 @@ export const INDEX_HTML = `<!doctype html>
       });
       $("#dFbAdd", dlg).onclick = function () { addFallbackRow(null); };
       var disabled = a.disabledTools || [];
-      api("/v1/tools").then(function (j) {
+      if (!isAdmin()) $("#dAdm", dlg).innerHTML = '<div class="muted" style="margin-top:10px;font-size:.82rem">Tool, MCP và hồ sơ trình duyệt của agent do người Quản trị cấp.</div>';
+      else api("/v1/tools").then(function (j) {
         $("#dTools", dlg).innerHTML = j.tools.map(function (t) {
           var off = disabled.indexOf(t.name) >= 0;
           return '<label style="display:inline-flex;align-items:center;gap:4px;margin:2px 8px 2px 0"><input type="checkbox" class="tk" value="' + esc(t.name) + '"' + (off ? "" : " checked") + '> <code>' + esc(t.name) + '</code></label>';
@@ -817,7 +860,7 @@ export const INDEX_HTML = `<!doctype html>
         }).join("") : '<span class="muted">chưa có skill nào trong workspace</span>';
       });
       var mcpInit = {};
-      api("/v1/agents/" + a.id + "/mcp").then(function (j) {
+      if (isAdmin()) api("/v1/agents/" + a.id + "/mcp").then(function (j) {
         $("#dMcp", dlg).innerHTML = j.servers.length ? j.servers.map(function (s) {
           mcpInit[s.id] = s.granted;
           return '<label style="display:flex;align-items:center;gap:6px;margin:3px 0"><input type="checkbox" class="mc" value="' + esc(s.id) + '"' + (s.granted ? " checked" : "") + '> <code>' + esc(s.name) + '</code> <span class="muted">' + esc(s.transport) + (s.tools && s.tools.length ? " · " + s.tools.length + " tool" : "") + '</span> <span class="pill">' + esc(s.visibility) + (s.enabled ? "" : " · tắt") + '</span></label>';
@@ -841,13 +884,13 @@ export const INDEX_HTML = `<!doctype html>
           provider: $("#dProv", dlg).value,
           model: model,
           thinkingLevel: $("#dThink", dlg).value,
-          maxIterations: parseInt($("#dIter", dlg).value, 10) || 10,
+          maxIterations: parseInt($("#dIter", dlg).value, 10) || 50,
           systemPrompt: $("#dPrompt", dlg).value,
           providerFallback: fb,
-          disabledTools: disabledNow,
           workspaceMemoryEnabled: $("#dWsMem", dlg).checked,
           libraryWritable: $("#dLibW", dlg).checked
         };
+        if (isAdmin()) patch.disabledTools = disabledNow;
         if (brLoaded) patch.browserProfileId = $("#dBr", dlg).value || null;
         var ops = [api("/v1/agents/" + a.id, { method: "PATCH", body: patch })];
         dlg.querySelectorAll(".sk").forEach(function (cb) {
@@ -884,7 +927,8 @@ export const INDEX_HTML = `<!doctype html>
           var td = el("td");
           var cfg = el("button", { "class": "ghost sm" }, "Cấu hình"); cfg.onclick = function () { openConfig(a, load); };
           var del = el("button", { "class": "ghost sm" }, "Xóa"); del.onclick = function () { if (confirm('Xóa agent "' + a.name + '"?')) api("/v1/agents/" + a.id, { method: "DELETE" }).then(load).catch(function (e) { toast(e.message, 1); }); };
-          td.appendChild(cfg); td.appendChild(document.createTextNode(" ")); td.appendChild(del);
+          if (canEditAgents()) td.appendChild(cfg);
+          if (isAdmin()) { td.appendChild(document.createTextNode(" ")); td.appendChild(del); }
           tr.appendChild(td); return tr;
         }));
       });
@@ -1444,6 +1488,7 @@ export const INDEX_HTML = `<!doctype html>
     return function () {
       var m = page(cfg.title, cfg.sub);
       var c = card(m, "Tạo mới");
+      if (cfg.canCreate && !cfg.canCreate()) c.style.display = "none";
       var form = el("div"); form.innerHTML = cfg.formHtml; c.appendChild(form);
       var btn = el("button", null, cfg.btnLabel || "Tạo"); var msg = el("span", { "class": "muted", style: "margin-left:8px" });
       var brow = el("div", { "class": "row", style: "margin-top:8px" }); brow.appendChild(btn); brow.appendChild(msg); c.appendChild(brow);
@@ -1454,7 +1499,8 @@ export const INDEX_HTML = `<!doctype html>
           listC.innerHTML = "<h3>Danh sách</h3>";
           listC.appendChild(table(cfg.cols, j[cfg.key] || [], function (r) {
             var tr = el("tr"); tr.innerHTML = cfg.rowHtml(r);
-            if (cfg.del) { var td = el("td"); var del = el("button", { "class": "ghost sm" }, "Xóa"); del.onclick = function () { if (confirm("Xóa?")) api(cfg.del(r), { method: "DELETE" }).then(load).catch(function (e) { toast(e.message, 1); }); }; td.appendChild(del); tr.appendChild(td); }
+            if (cfg.del && cfg.canDel && !cfg.canDel(r)) tr.appendChild(el("td"));
+            else if (cfg.del) { var td = el("td"); var del = el("button", { "class": "ghost sm" }, "Xóa"); del.onclick = function () { if (confirm("Xóa?")) api(cfg.del(r), { method: "DELETE" }).then(load).catch(function (e) { toast(e.message, 1); }); }; td.appendChild(del); tr.appendChild(td); }
             if (cfg.extraCell) cfg.extraCell(tr, r, load);
             return tr;
           }));
@@ -1462,6 +1508,10 @@ export const INDEX_HTML = `<!doctype html>
       }
       btn.onclick = function () {
         var body = cfg.collect(); if (!body) { msg.innerHTML = '<span class="err">thiếu thông tin</span>'; return; }
+        if (cfg.beforeCreate) return cfg.beforeCreate(body, send);
+        send(body);
+      };
+      function send(body) {
         // create mặc định = chính endpoint danh sách (POST cùng collection);
         // trước đây cfg.create luôn undefined → nút Tạo gọi vào "/undefined".
         api(cfg.create || cfg.list, { method: "POST", body: body }).then(function (r) { toast(cfg.btnLabel ? "Đã lưu" : "Đã tạo"); msg.innerHTML = cfg.afterCreate ? cfg.afterCreate(r) : ""; load(); }).catch(function (e) { msg.innerHTML = '<span class="err">' + esc(e.message) + "</span>"; });
@@ -2014,6 +2064,7 @@ export const INDEX_HTML = `<!doctype html>
       api("/v1/channels").then(function (j) {
         if (j.supportedKinds && j.supportedKinds.length) kinds = j.supportedKinds;
         listC.innerHTML = "<h3>Danh sách kênh</h3>";
+        if (isScoped()) listC.innerHTML += '<div class="muted" style="margin-bottom:8px">Các kênh đang gắn agent của bạn. Thêm, sửa, kết nối lại kênh do người Quản trị làm.</div>';
         if (!j.channels.length) {
           listC.innerHTML += '<div class="muted">Chưa có kênh nào. Bấm "＋ Thêm kênh", chọn agent và dán bot token là xong.</div>';
           return;
@@ -2026,6 +2077,7 @@ export const INDEX_HTML = `<!doctype html>
             "<td>" + (r.requirePairing ? '<span class="pill">duyệt tay</span>' : '<span class="pill ok">mở</span>') + "</td>" +
             "<td>" + (r.enabled ? '<span class="pill ok">đang chạy</span>' : '<span class="pill">tạm dừng</span>') + "</td>";
           var td = el("td");
+          if (isScoped()) { tr.appendChild(td); return tr; }
           var edit = el("button", { "class": "ghost sm" }, "Sửa");
           edit.onclick = function () { openChannelDialog(r, kinds, load); };
           var pair = el("button", { "class": "ghost sm" }, "Xem pairing");
@@ -2091,6 +2143,7 @@ export const INDEX_HTML = `<!doctype html>
         }
       }).catch(function (e) { metaC.innerHTML = '<span class="err">' + esc(e.message) + "</span>"; });
     }
+    if (isScoped()) { top.style.display = metaC.style.display = pendingC.style.display = zaloC.style.display = "none"; load(); return; }
     loadPending();
     loadZaloPending();
     loadMetaApps();
@@ -2245,12 +2298,13 @@ export const INDEX_HTML = `<!doctype html>
     info.innerHTML =
       '<div style="font-size:.86rem;line-height:1.55">💡 <b>Agent tự đặt lịch khi chat</b>: người dùng nhắn kiểu <i>"nhắc tôi 8h sáng mai gọi anh Nam"</i>, <i>"30 phút nữa báo tôi"</i>, <i>"sáng thứ Hai hằng tuần gửi tôi tóm tắt tin tức"</i> — agent tạo lịch bằng tool <code>cron_create</code>, tới giờ tự chạy và <b>gửi kết quả về đúng cuộc trò chuyện</b> đó (Telegram, Zalo… hoặc trang Chat). Lịch agent tạo hiện ở bảng dưới với cột "Tạo bởi" / "Gửi về". ' +
       'Giới hạn: lịch lặp tối thiểu 5 phút một lần, mỗi người tối đa 20 lịch đang bật. Tắt tính năng cho một agent: Agents → Sửa → bỏ tick <code>cron_create</code>.</div>';
-    var c = card(m, "Tạo lịch (quản trị viên)");
+    var c = card(m, "Tạo lịch");
     c.innerHTML += '<div class="row"><input id="jName" placeholder="Tên lịch, vd Báo cáo sáng" style="flex:1"><select id="jAgent" style="flex:1"></select><input id="jSched" placeholder="0 8 * * 1-5" style="flex:1"><select id="jPreset" style="flex:1" title="Chọn mẫu lịch có sẵn, sau đó có thể sửa lại ô lịch">' + CRON_PRESETS + '</select></div>' +
       '<div class="muted" id="jHint" style="font-size:.78rem;margin-top:4px">Lịch: <code>in 30m</code> (sau 30 phút) · <code>at 2026-10-01 08:00</code> (một lần) · <code>every 2h</code> (mỗi 2 giờ) · cron <code>0 8 * * *</code> (8:00 hằng ngày), <code>30 17 * * 1-5</code> (17:30 thứ Hai–thứ Sáu).</div>' +
       '<label>Việc agent làm mỗi lần chạy (kết quả xem ở nút "Lịch sử")</label><textarea id="jPrompt" rows="4" style="width:100%"></textarea>' +
       '<div class="row" style="margin-top:8px"><button id="jCreate">Tạo</button><span id="jMsg" class="muted"></span></div>';
     fillAgentSelect(c, "#jAgent", null);
+    if (!canEditAgents()) c.style.display = "none";
     var listC = card(m, "Danh sách");
 
     function openRuns(r) {
@@ -2292,7 +2346,7 @@ export const INDEX_HTML = `<!doctype html>
           var runs = el("button", { "class": "ghost sm" }, "Lịch sử");
           runs.onclick = function () { openRuns(r); };
           td.appendChild(runs);
-          if (isAdmin()) {
+          if (canEditAgents()) {
             var edt = el("button", { "class": "ghost sm" }, "Sửa");
             edt.onclick = function () { openCronEdit(r, load); };
             td.appendChild(document.createTextNode(" ")); td.appendChild(edt);
@@ -2415,6 +2469,23 @@ export const INDEX_HTML = `<!doctype html>
     }).catch(function (e) { toast(e.message, 1); });
   }
 
+  // Sao skill thành bản riêng cho một agent (sửa thoải mái, không ảnh hưởng agent khác)
+  function openSkillClone(r, reload) {
+    var l = state.agents || [];
+    var d = skillDlg("<h3 style='margin:0 0 6px'>Tạo bản riêng: " + esc(r.slug) + "</h3>" +
+      '<div class="muted" style="font-size:.84rem;line-height:1.5">Chép nội dung và file của skill thành một skill mới chỉ agent được chọn dùng. Sửa bản riêng không ảnh hưởng agent khác. Nếu skill gốc đang cấp riêng cho agent này, bản mới thay chỗ bản gốc.</div>' +
+      '<label>Agent</label><select id="clA" style="width:100%">' + l.map(function (a) { return '<option value="' + esc(a.id) + '">' + esc(a.name) + "</option>"; }).join("") + "</select>" +
+      '<div class="row" style="margin-top:12px"><button id="clOk">Tạo bản riêng</button><button class="ghost" id="clX">Hủy</button><span id="clM" class="muted"></span></div>');
+    d.style.width = "480px";
+    $("#clX", d).onclick = function () { d.close(); d.remove(); };
+    $("#clOk", d).onclick = function () {
+      $("#clOk", d).disabled = true;
+      api("/v1/skills/" + r.id + "/clone", { method: "POST", body: { agentId: $("#clA", d).value } })
+        .then(function (j) { toast("Đã tạo " + j.skill.slug); d.close(); d.remove(); reload(); })
+        .catch(function (e) { $("#clOk", d).disabled = false; $("#clM", d).innerHTML = '<span class="err">' + esc(e.message) + "</span>"; });
+    };
+  }
+
   // Phân quyền theo chiều skill: phạm vi + tick agent + quyền quản lý (publish đè)
   function openSkillGrants(r, reload) {
     api("/v1/skills/" + r.id + "/agents").then(function (j) {
@@ -2428,6 +2499,7 @@ export const INDEX_HTML = `<!doctype html>
         init[a.agentId] = { granted: a.granted, canManage: a.canManage };
         return '<div class="row" style="gap:10px;margin:3px 0"><label style="display:flex;align-items:center;gap:6px;flex:1"><input type="checkbox" class="ga" value="' + esc(a.agentId) + '"' + (a.granted ? " checked" : "") + '> <code>' + esc(a.key) + '</code> <span class="muted">' + esc(a.name) + '</span></label><label style="display:flex;align-items:center;gap:4px"><input type="checkbox" class="gm" data-id="' + esc(a.agentId) + '"' + (a.canManage ? " checked" : "") + '> <span class="muted">quản lý</span></label></div>';
       }).join("") : '<span class="muted">chưa có agent nào trong workspace</span>';
+      if (isScoped()) $("#gVis", d).disabled = true;
       $("#gClose", d).onclick = function () { d.close(); d.remove(); };
       $("#gSave", d).onclick = function () {
         var ops = [];
@@ -2455,6 +2527,8 @@ export const INDEX_HTML = `<!doctype html>
 
   PAGES.skills = crudPage({
     title: "Skills", sub: "Kỹ năng (SKILL.md + scripts/ + references/) — dán nội dung hoặc nạp ZIP; phạm vi workspace (mọi agent) hoặc granted (cấp từng agent qua nút Phân quyền)",
+    canCreate: canEditAgents, canDel: function (r) { return r.canManage; },
+    beforeCreate: function (body, send) { newItemAgents("Skill mới", function (ids) { if (ids) body.agentIds = ids; send(body); }); },
     list: "/v1/skills", key: "skills", cols: ["Slug", "Tên", "Mô tả", "Phiên bản", "Trạng thái", "Phạm vi", ""],
     formHtml: '<div class="row"><input id="sSlug" placeholder="slug (bỏ trống nếu có frontmatter)"><input id="sName" placeholder="Tên"></div><input id="sDesc" placeholder="Mô tả ngắn" style="width:100%;margin-top:6px"><label>Nội dung SKILL.md (dán cả frontmatter <code>--- name: ... ---</code> thì tự điền các ô trên)</label><textarea id="sContent" rows="5" style="width:100%"></textarea>' +
       '<div class="row" style="margin-top:8px;border-top:1px solid var(--border);padding-top:8px"><input type="file" id="sZip" accept=".zip" style="flex:1"><button id="sZipBtn" class="ghost">Nạp từ ZIP</button><span id="sZipMsg" class="muted"></span></div>' +
@@ -2478,10 +2552,13 @@ export const INDEX_HTML = `<!doctype html>
           .then(function (b) { var a = document.createElement("a"); a.href = URL.createObjectURL(b); a.download = r.slug + ".zip"; a.click(); URL.revokeObjectURL(a.href); })
           .catch(function (e) { toast(e.message, 1); });
       });
-      addBtn("Phân quyền", function () { openSkillGrants(r, reload); });
-      addBtn("Phiên bản", function () { openSkillVersions(r, reload); });
-      addBtn("Files", function () { openSkillFiles(r, reload); });
-      addBtn("Sửa", function () {
+      if (canEditAgents()) addBtn(isAdmin() ? "Bản riêng…" : "Tạo bản riêng", function () { openSkillClone(r, reload); });
+      if (r.canManage) {
+        addBtn("Phân quyền", function () { openSkillGrants(r, reload); });
+        addBtn("Phiên bản", function () { openSkillVersions(r, reload); });
+        addBtn("Files", function () { openSkillFiles(r, reload); });
+      }
+      addBtn(r.canManage ? "Sửa" : "Xem", function () {
         api("/v1/skills/" + r.id).then(function (j) {
           var dlg = skillDlg(
             "<h3 style='margin:0 0 8px'>" + esc(j.skill.slug) + " <span class='muted'>v" + (j.skill.version || 1) + "</span></h3>" +
@@ -2491,6 +2568,7 @@ export const INDEX_HTML = `<!doctype html>
           $("#edName", dlg).value = j.skill.name;
           $("#edDesc", dlg).value = j.skill.description;
           $("#edContent", dlg).value = j.skill.content;
+          if (!r.canManage) { $("#edSave", dlg).style.display = "none"; ["#edName", "#edDesc", "#edContent"].forEach(function (s) { $(s, dlg).readOnly = true; }); $("#edMsg", dlg).textContent = "Chỉ xem — skill dùng chung với agent khác."; }
           $("#edClose", dlg).onclick = function () { dlg.close(); dlg.remove(); };
           $("#edSave", dlg).onclick = function () {
             api("/v1/skills/" + r.id, { method: "PATCH", body: { name: $("#edName", dlg).value, description: $("#edDesc", dlg).value, content: $("#edContent", dlg).value } })
@@ -2503,13 +2581,15 @@ export const INDEX_HTML = `<!doctype html>
       var tdSt = el("td");
       var tg = el("button", { "class": "ghost sm" }, r.enabled ? "Đang bật" : "Đã tắt");
       if (!r.enabled) tg.style.opacity = ".5";
+      tg.disabled = !r.canManage;
       tg.onclick = function () {
         api("/v1/skills/" + r.id + "/toggle", { method: "POST", body: { enabled: !r.enabled } })
           .then(reload).catch(function (e) { toast(e.message, 1); });
       };
       tdSt.appendChild(tg);
       var tdVis = el("td");
-      tdVis.innerHTML = '<span class="pill">' + esc(r.visibility) + "</span>";
+      tdVis.innerHTML = '<span class="pill">' + esc(r.visibility) + "</span>" + (r.canManage ? "" : ' <span class="muted" style="font-size:.76rem">chỉ xem – dùng chung</span>') +
+        (r.visibility === "granted" ? '<div style="margin-top:3px">' + agentPills(r.agentIds) + "</div>" : "");
       var last = tr.lastElementChild;
       tr.insertBefore(tdSt, last); tr.insertBefore(tdVis, last);
     },
@@ -2521,12 +2601,14 @@ export const INDEX_HTML = `<!doctype html>
         var rd = new FileReader();
         rd.onload = function () {
           var b64 = String(rd.result).split(",")[1] || "";
+          newItemAgents("Skill từ ZIP", function (zipAgents) {
           $("#sZipMsg").textContent = "đang nạp...";
-          api("/v1/skills/import", { method: "POST", body: { zipBase64: b64 } }).then(function (j) {
+          api("/v1/skills/import", { method: "POST", body: zipAgents ? { zipBase64: b64, agentIds: zipAgents } : { zipBase64: b64 } }).then(function (j) {
             $("#sZipMsg").innerHTML = '<span class="ok">' + (j.overwritten ? "đã ghi đè " : "đã tạo ") + esc(j.skill.slug) + " (v" + j.skill.version + ", " + j.fileCount + " file)</span>";
             toast("Đã nạp skill từ ZIP");
             if (reloadList) reloadList();
           }).catch(function (e) { $("#sZipMsg").innerHTML = '<span class="err">' + esc(e.message) + "</span>"; });
+          });
         };
         rd.readAsDataURL(f);
       };
@@ -2648,6 +2730,35 @@ export const INDEX_HTML = `<!doctype html>
     };
   }
 
+  // Mô tả MCP (agent đọc để chọn đúng MCP) + tool ghim
+  function openMcpHints(r, reload) {
+    var dlg = el("dialog", { style: "width:640px;max-width:95vw;padding:20px" });
+    var pinned = r.pinnedTools || [];
+    dlg.innerHTML = '<h3 style="margin-top:0">Mô tả & ghim tool: ' + esc(r.name) + '</h3>' +
+      '<label>MCP này dùng để làm gì?</label><textarea id="mhDesc" rows="3" maxlength="500" style="width:100%" placeholder="Vd: tra đơn hàng, tồn kho và khách hàng trên KiotViet"></textarea>' +
+      '<div class="muted" style="font-size:.8rem">Agent có nhiều MCP sẽ đọc câu này để chọn đúng MCP trước, rồi mới mở danh sách tool. Để trống = lấy mô tả MCP tự gửi về.</div>' +
+      '<label style="margin-top:10px">Tool ghim <span class="muted">— hay dùng, luôn nạp sẵn (chỉ cần khi agent có nhiều tool)</span></label>' +
+      '<div id="mhTools" style="max-height:260px;overflow:auto;border:1px solid var(--border,#3333);border-radius:8px;padding:8px"></div>' +
+      '<div class="row" style="margin-top:14px"><button id="mhSave">Lưu</button><button id="mhClose" class="ghost">Đóng</button><span id="mhMsg" class="muted"></span></div>';
+    document.body.appendChild(dlg); dlg.showModal();
+    $("#mhDesc", dlg).value = r.description || "";
+    var box = $("#mhTools", dlg);
+    if (!(r.tools || []).length) box.innerHTML = '<span class="muted">Chưa kết nối nên chưa có danh sách tool.</span>';
+    (r.tools || []).forEach(function (t) {
+      var lb = el("label", { style: "display:flex;gap:6px;align-items:center;margin:2px 0" });
+      var cb = el("input", { type: "checkbox", value: t, style: "width:auto" }); cb.checked = pinned.indexOf(t) >= 0;
+      lb.appendChild(cb); lb.appendChild(document.createTextNode(t)); box.appendChild(lb);
+    });
+    function close() { dlg.close(); dlg.remove(); }
+    $("#mhClose", dlg).onclick = close;
+    $("#mhSave", dlg).onclick = function () {
+      var body = { description: $("#mhDesc", dlg).value };
+      if ((r.tools || []).length) body.pinnedTools = Array.prototype.map.call(box.querySelectorAll("input:checked"), function (x) { return x.value; });
+      api("/v1/mcp/" + r.id + "/hints", { method: "PUT", body: body }).then(function () { toast("Đã lưu"); close(); reload(); })
+        .catch(function (e) { $("#mhMsg", dlg).innerHTML = '<span class="err">' + esc(e.message) + "</span>"; });
+    };
+  }
+
   PAGES.mcp = crudPage({
     title: "MCP Servers", sub: "Kết nối MCP server (stdio / sse / http, hoặc «PenAI Kênh» nội bộ để agent nhắn tin, đăng bài, trả lời bình luận trên các kênh của chính PenAI) — kết nối ngay, tự kết nối lại khi rớt (ping 30s), hỗ trợ OAuth cho server http/sse. Cột «Phạm vi»: Mọi agent, hoặc Chỉ agent được cấp (tick ở trang Agents → Sửa). Cột «Người dùng»: Mọi người, hoặc Chỉ người được cấp (nút Người dùng). Token hết hạn / đổi địa chỉ: bấm «Sửa».",
     list: "/v1/mcp", key: "servers", cols: ["Tên", "Transport", "Nguồn", "Trạng thái", "Phạm vi", "Người dùng", ""],
@@ -2658,10 +2769,12 @@ export const INDEX_HTML = `<!doctype html>
       '<label id="mCmdLbl">Command + args (cách nhau dấu cách)</label><input id="mCmd" placeholder="npx -y @modelcontextprotocol/server-filesystem /tmp" style="width:100%">' +
       '<label id="mUrlLbl" style="display:none">URL server</label><input id="mUrl" placeholder="https://..." style="width:100%;display:none">' +
       '<label id="mEnvLbl">Biến môi trường (mỗi dòng KEY=value; với http/sse dùng làm HTTP header)</label><textarea id="mEnv" rows="2" style="width:100%" placeholder="API_KEY=xxx"></textarea>' +
+      '<label>MCP này dùng để làm gì? <span class="muted">(agent đọc để chọn đúng MCP — để trống cũng được)</span></label><input id="mDesc" maxlength="500" placeholder="Vd: tra đơn hàng, tồn kho trên KiotViet" style="width:100%">' +
       '<div class="row" style="margin-top:6px"><button id="mTest" class="ghost">Kiểm tra kết nối</button><span id="mTestMsg" class="muted"></span></div>',
     collect: function () {
       var tr = $("#mTr").value;
       var body = { name: $("#mName").value.trim(), transport: tr };
+      if ($("#mDesc").value.trim()) body.description = $("#mDesc").value.trim();
       if (tr === "internal") {
         body.args = Array.prototype.map.call(document.querySelectorAll("#mIntScopes input:checked"), function (x) { return x.value; })
           .concat(Array.prototype.map.call(document.querySelectorAll("#mIntCh input:checked"), function (x) { return "channel:" + x.value; }));
@@ -2690,7 +2803,7 @@ export const INDEX_HTML = `<!doctype html>
       if (r.connected) st = '<span class="pill ok">đã kết nối · ' + r.toolCount + " tool</span>";
       else if (r.needsAuth) st = '<span class="pill" style="background:#7a5c00;color:#ffd97a">cần đăng nhập OAuth</span>';
       else st = '<span class="pill err">' + esc(r.error ? "lỗi" : "chưa kết nối") + "</span>";
-      return "<td>" + esc(r.name) + "</td><td><code>" + esc(r.transport) + "</code></td><td><code>" + esc(src.trim()) + "</code></td><td>" + st + "</td>";
+      return "<td>" + esc(r.name) + (r.description ? '<div class="muted" style="font-size:.8rem;max-width:260px">' + esc(r.description) + "</div>" : "") + "</td><td><code>" + esc(r.transport) + "</code></td><td><code>" + esc(src.trim()) + "</code></td><td>" + st + "</td>";
     },
     extraCell: function (tr, r, reload) {
       var td = tr.lastElementChild; // gắn thêm nút cạnh nút Xóa
@@ -2728,6 +2841,9 @@ export const INDEX_HTML = `<!doctype html>
         td.insertBefore(ed, td.firstChild);
         td.insertBefore(document.createTextNode(" "), ed.nextSibling);
       }
+      var hb = el("button", { "class": "ghost sm", title: "MCP này dùng để làm gì + tool luôn nạp sẵn" }, "Mô tả & ghim");
+      hb.onclick = function () { openMcpHints(r, reload); };
+      td.insertBefore(hb, td.firstChild); td.insertBefore(document.createTextNode(" "), hb.nextSibling);
       var rc = el("button", { "class": "ghost sm" }, "Kết nối lại");
       rc.onclick = function () {
         rc.disabled = true; rc.textContent = "Đang nối...";
@@ -3035,6 +3151,7 @@ export const INDEX_HTML = `<!doctype html>
 
     function syncMode() {
       var workspace = isWorkspace();
+      addC.style.display = workspace && isScoped() ? "none" : "";
       $("#mUser").style.display = workspace ? "none" : "";
       $("#mPrune").style.display = workspace ? "none" : "";
       docsC.style.display = workspace ? "none" : "";
@@ -3145,6 +3262,7 @@ export const INDEX_HTML = `<!doctype html>
           '<td><span class="memtxt">' + esc(r.content) + "</span></td>" +
           '<td>' + (r.pinned ? "📌 " : "") + Number(r.importance).toFixed(1) + "</td>";
         var td = el("td");
+        if (workspace && isScoped()) { td.innerHTML = '<span class="muted" style="font-size:.78rem">chỉ xem – dùng chung</span>'; tr.appendChild(td); return tr; }
         var endpoint = workspace ? "/v1/workspace-memories/" + r.id : "/v1/memories/" + r.id;
         var pin = el("button", { "class": "ghost sm" }, r.pinned ? "Bỏ ghim" : "Ghim");
         pin.onclick = function () { api(endpoint, { method: "PATCH", body: { pinned: !r.pinned } }).then(load).catch(function (e) { toast(e.message, 1); }); };
@@ -3483,7 +3601,7 @@ export const INDEX_HTML = `<!doctype html>
   var ROLE_LABELS = { ws_admin: "Quản trị", operator: "Vận hành", viewer: "Chỉ xem", member: "Thành viên (chỉ chat)" };
   var ROLE_HELP = {
     ws_admin: "Toàn quyền: cấu hình, tạo người dùng, khóa API.",
-    operator: "Vận hành: chat mọi agent, kênh, cron, kho tri thức. Không tạo người dùng.",
+    operator: "Vận hành: chat, kênh, lịch hẹn, quy trình, dữ liệu, thư viện. Có thể giới hạn chỉ quản lý những agent được tick bên dưới. Không tạo người dùng.",
     viewer: "Chỉ xem dữ liệu, không chat.",
     member: "Chỉ thấy trang Chat và chỉ chat với các agent được gán bên dưới."
   };
@@ -3500,9 +3618,11 @@ export const INDEX_HTML = `<!doctype html>
       api("/v1/users").then(function (j) {
         DATA = j;
         c.innerHTML = "";
-        c.appendChild(table(["Tên", "Email", "Vai trò", "Agent được chat", "Đăng nhập gần nhất", "Trạng thái", ""], j.users, function (u) {
+        c.appendChild(table(["Tên", "Email", "Vai trò", "Agent", "Đăng nhập gần nhất", "Trạng thái", ""], j.users, function (u) {
           var tr = el("tr");
           var agentsTxt = u.role === "member" ? (u.agentIds.length ? u.agentIds.map(function (id) { return '<span class="pill">' + esc(agentName(id)) + "</span>"; }).join(" ") : '<span class="err">chưa gán</span>') : '<span class="muted">tất cả</span>';
+          if (u.role === "operator" && u.agentScope === "selected") agentsTxt = u.agentIds.length ? u.agentIds.map(function (id) { return '<span class="pill">🤖 ' + esc(agentName(id)) + "</span>"; }).join(" ") : '<span class="err">chưa gán</span>';
+          if (u.role === "operator") agentsTxt += '<div class="muted" style="font-size:.76rem">' + (u.canEditAgents ? "được sửa cấu hình agent" : "không sửa cấu hình agent") + "</div>";
           if (u.role === "member" && (u.zaloChannelIds || []).length) agentsTxt += '<div style="margin-top:3px">' + u.zaloChannelIds.map(function (id) { return '<span class="pill"' + ((u.inboxAssignedChannelIds || []).indexOf(id) >= 0 ? ' title="Chỉ thấy hội thoại được giao"' : "") + '>📥 ' + esc(zaloName(id)) + ((u.inboxAssignedChannelIds || []).indexOf(id) >= 0 ? " · được giao" : "") + "</span>"; }).join(" ") + "</div>";
           var me = state.me && state.me.user && state.me.user.id === u.id;
           tr.innerHTML = "<td>" + esc(u.name) + (me ? ' <span class="pill">bạn</span>' : "") + "</td><td>" + esc(u.email) + "</td><td><span class='role-pill'>" + esc(ROLE_LABELS[u.role] || u.role) + "</span></td><td>" + agentsTxt + "</td><td class='muted'>" + esc(u.lastLoginAt ? String(u.lastLoginAt).slice(0, 16).replace("T", " ") : "chưa") + "</td><td>" + (u.isActive ? '<span class="ok">hoạt động</span>' : '<span class="err">đã khóa</span>') + (u.mustChangePassword ? ' <span class="pill">phải đổi MK</span>' : "") + "</td>";
@@ -3511,13 +3631,36 @@ export const INDEX_HTML = `<!doctype html>
           var pw = el("button", { "class": "ghost sm", style: "margin-left:4px" }, "Đặt lại MK"); pw.onclick = function () { openReset(u); }; td.appendChild(pw);
           if (!me) {
             var lk = el("button", { "class": "ghost sm", style: "margin-left:4px" }, u.isActive ? "Khóa" : "Mở khóa");
-            lk.onclick = function () { api("/v1/users/" + u.id, { method: "PATCH", body: { isActive: !u.isActive } }).then(function () { toast(u.isActive ? "Đã khóa tài khoản" : "Đã mở khóa"); load(); }).catch(function (e) { toast(e.message, true); }); };
+            lk.onclick = function () { api("/v1/users/" + u.id, { method: "PATCH", body: { isActive: !u.isActive } }).then(function (r) { toast(u.isActive ? "Đã khóa tài khoản" : "Đã mở khóa"); load(); ownedNotice(u, r); }).catch(function (e) { toast(e.message, true); }); };
             td.appendChild(lk);
-            var rm = el("button", { "class": "ghost sm", style: "margin-left:4px" }, "Gỡ"); rm.onclick = function () { if (confirm("Gỡ " + u.email + " khỏi workspace?")) api("/v1/users/" + u.id, { method: "DELETE" }).then(function () { toast("Đã gỡ"); load(); }).catch(function (e) { toast(e.message, true); }); }; td.appendChild(rm);
+            var rm = el("button", { "class": "ghost sm", style: "margin-left:4px" }, "Gỡ"); rm.onclick = function () { if (confirm("Gỡ " + u.email + " khỏi workspace?")) api("/v1/users/" + u.id, { method: "DELETE" }).then(function (r) { toast("Đã gỡ"); load(); ownedNotice(u, r); }).catch(function (e) { toast(e.message, true); }); }; td.appendChild(rm);
           }
           tr.appendChild(td); return tr;
         }));
       }).catch(function (e) { c.innerHTML = '<span class="err">' + esc(e.message) + "</span>"; });
+    }
+    // Quy trình chạy bằng quyền của người sở hữu: khóa / gỡ / đổi quyền người đó → nhắc chuyển chủ
+    function ownedNotice(u, r) {
+      var l = (r && r.ownedWorkflows) || [];
+      if (!l.length) return;
+      var to = DATA.users.filter(function (x) { return x.id !== u.id && x.isActive && (x.role === "ws_admin" || x.role === "operator"); });
+      var d = modal("wf-dlg"); d.style.width = "560px"; d.style.maxWidth = "96vw"; d.style.padding = "18px";
+      d.innerHTML = "<h3 style='margin:0 0 6px'>" + esc(u.name || u.email) + " đang sở hữu " + l.length + " quy trình</h3>" +
+        "<div class='muted' style='font-size:.84rem;line-height:1.5'>Quy trình chạy bằng quyền của người sở hữu. Nếu người này bị khóa, bị gỡ hoặc mất quyền với agent liên quan thì các quy trình dưới đây có thể dừng chạy.</div>" +
+        "<ul style='margin:8px 0;padding-left:20px;max-height:220px;overflow:auto'>" + l.map(function (w) { return "<li><a href='#/workflows/" + esc(w.id) + "'>" + esc(w.name) + "</a>" + (w.enabled ? "" : " <span class='muted'>(đang tắt)</span>") + "</li>"; }).join("") + "</ul>" +
+        "<label>Chuyển tất cả cho</label><select id='owT' style='width:100%'>" + to.map(function (x) { return "<option value='" + esc(x.id) + "'>" + esc(x.name + " — " + (ROLE_LABELS[x.role] || x.role)) + "</option>"; }).join("") + "</select>" +
+        "<div id='owE' style='margin-top:6px'></div><div class='dialog-actions'><button class='ghost' id='owX'>Để nguyên</button><button id='owOk'>Chuyển</button></div>";
+      if (state.me && state.me.user) $("#owT", d).value = state.me.user.id;
+      eachEl(d, "ul a", function (a) { a.addEventListener("click", function () { d.closeNow(); }); });
+      $("#owX", d).onclick = d.closeNow;
+      $("#owOk", d).onclick = function () {
+        var t = $("#owT", d).value; if (!t) return;
+        $("#owOk", d).disabled = true;
+        Promise.all(l.map(function (w) { return api("/v1/workflows/" + w.id, { method: "PATCH", body: { ownerUserId: t } }); }))
+          .then(function () { d.closeNow(); toast("Đã chuyển " + l.length + " quy trình"); })
+          .catch(function (e) { $("#owOk", d).disabled = false; $("#owE", d).innerHTML = '<span class="err">' + esc(e.message) + "</span>"; });
+      };
+      d.showModal();
     }
     function agentChecks(selected) {
       var box = el("div", { "class": "agent-checks", id: "uAgents" });
@@ -3537,7 +3680,10 @@ export const INDEX_HTML = `<!doctype html>
         (isEdit ? "" : '<label>Mật khẩu ban đầu (≥ 8 ký tự)</label>' + pwField("uPass") + '<label style="display:flex;align-items:center;gap:6px;margin-top:8px"><input id="uMust" type="checkbox" style="width:auto" checked> Bắt đổi mật khẩu ở lần đăng nhập đầu</label>') +
         '<label>Vai trò</label><select id="uRole" style="width:100%">' + Object.keys(ROLE_LABELS).map(function (r) { return '<option value="' + r + '">' + esc(ROLE_LABELS[r]) + "</option>"; }).join("") + "</select>" +
         '<div id="uRoleHelp" class="muted" style="margin-top:4px"></div>' +
-        '<div id="uAgentWrap"><label>Agent được phép chat</label></div>' +
+        '<div id="uScopeWrap"><label>Phạm vi agent</label><select id="uScopeSel" style="width:100%"><option value="all">Tất cả agent</option><option value="selected">Chỉ agent được chọn</option></select>' +
+        '<label style="display:flex;align-items:center;gap:6px;margin-top:8px"><input id="uEditAg" type="checkbox" style="width:auto;flex:0"> Được sửa cấu hình agent (prompt, model, skill, lịch hẹn)</label>' +
+        '<div id="uScopeHelp" class="muted" style="font-size:.78rem;line-height:1.5;margin-top:4px"></div></div>' +
+        '<div id="uAgentWrap"><label id="uAgentLb">Agent được phép chat</label></div>' +
         '<div id="uZaloWrap"><label>Kênh được trực trong Inbox (Zalo / WhatsApp / Facebook / Instagram — kênh Zalo, WhatsApp cũng dùng được qua MCP)</label><div class="muted" style="font-size:.78rem;margin-bottom:4px">Mỗi kênh chọn phạm vi: <b>Tất cả hội thoại</b> (như trước nay) hoặc <b>Chỉ hội thoại được giao</b> — nhân viên chỉ thấy và trả lời khách / nhóm được phân công ở Inbox (nút 👥 Phân công), và không dùng kênh đó qua MCP.</div></div>' +
         '<div class="dialog-actions"><button class="ghost" id="uCancel">Hủy</button><button id="uSave">' + (isEdit ? "Lưu" : "Tạo tài khoản") + "</button></div>" +
         '<div id="uMsg" style="margin-top:8px"></div>';
@@ -3555,15 +3701,30 @@ export const INDEX_HTML = `<!doctype html>
         lb.appendChild(sc); zbox.appendChild(lb);
       });
       $("#uZaloWrap", dlg).appendChild(zbox);
-      if (isEdit) { $("#uName", dlg).value = u.name; $("#uEmail", dlg).value = u.email; $("#uRole", dlg).value = u.role; }
+      if (isEdit) { $("#uName", dlg).value = u.name; $("#uEmail", dlg).value = u.email; $("#uRole", dlg).value = u.role; $("#uScopeSel", dlg).value = u.agentScope === "selected" ? "selected" : "all"; $("#uEditAg", dlg).checked = !!u.canEditAgents; }
       else { $("#uRole", dlg).value = "member"; }
-      function syncRole() { var r = $("#uRole", dlg).value; $("#uRoleHelp", dlg).textContent = ROLE_HELP[r] || ""; $("#uAgentWrap", dlg).style.display = r === "member" ? "block" : "none"; $("#uZaloWrap", dlg).style.display = r === "member" ? "block" : "none"; }
+      function syncRole() {
+        var r = $("#uRole", dlg).value, picked = $("#uScopeSel", dlg).value === "selected";
+        $("#uRoleHelp", dlg).textContent = ROLE_HELP[r] || "";
+        $("#uScopeWrap", dlg).style.display = r === "operator" ? "block" : "none";
+        $("#uAgentWrap", dlg).style.display = r === "member" || (r === "operator" && picked) ? "block" : "none";
+        $("#uAgentLb", dlg).textContent = r === "member" ? "Agent được phép chat" : "Agent được quản lý";
+        $("#uScopeHelp", dlg).textContent = picked
+          ? "Chỉ thấy và quản lý các agent được tick: cấu hình, skill, thư viện file, lịch, trí nhớ, quy trình, bảng dữ liệu, contact và Inbox của kênh gắn agent đó. Thứ dùng chung với agent khác chỉ xem. Không thấy Providers, MCP, Vault, Hooks, Traces, Audit."
+          : "Làm việc với mọi agent trong workspace.";
+        $("#uZaloWrap", dlg).style.display = r === "member" ? "block" : "none";
+      }
       $("#uRole", dlg).onchange = syncRole; syncRole();
+      $("#uScopeSel", dlg).onchange = function () { if (this.value === "selected") $("#uEditAg", dlg).checked = true; syncRole(); };
       $("#uCancel", dlg).onclick = function () { dlg.close(); dlg.remove(); };
       $("#uSave", dlg).onclick = function () {
         var body = { name: $("#uName", dlg).value.trim(), role: $("#uRole", dlg).value };
         body.agentIds = Array.prototype.map.call(dlg.querySelectorAll("#uAgents input:checked"), function (x) { return x.value; });
         body.zaloChannelIds = Array.prototype.map.call(dlg.querySelectorAll("#uZalo input:checked"), function (x) { return x.value; });
+        if (body.role === "operator") {
+          body.agentScope = $("#uScopeSel", dlg).value; body.canEditAgents = $("#uEditAg", dlg).checked;
+          if (body.agentScope === "selected" && !body.agentIds.length) { $("#uMsg", dlg).innerHTML = '<span class="err">Tick ít nhất một agent, hoặc chọn «Tất cả agent»</span>'; return; }
+        }
         body.inboxScopes = {};
         Array.prototype.forEach.call(dlg.querySelectorAll("#uZalo select.uScope"), function (x) { body.inboxScopes[x.getAttribute("data-ch")] = x.value; });
         var req;
@@ -3575,7 +3736,7 @@ export const INDEX_HTML = `<!doctype html>
           req = api("/v1/users", { method: "POST", body: body });
         }
         $("#uSave", dlg).disabled = true;
-        req.then(function () { dlg.close(); dlg.remove(); toast(isEdit ? "Đã lưu" : "Đã tạo tài khoản"); load(); })
+        req.then(function (r) { dlg.close(); dlg.remove(); toast(isEdit ? "Đã lưu" : "Đã tạo tài khoản"); load(); if (isEdit) ownedNotice(u, r); })
           .catch(function (e) { $("#uSave", dlg).disabled = false; $("#uMsg", dlg).innerHTML = '<span class="err">' + esc(e.message) + "</span>"; });
       };
       dlg.showModal();
@@ -3637,7 +3798,7 @@ export const INDEX_HTML = `<!doctype html>
       '<select id="ctCh"><option value="">Mọi kênh</option></select>' +
       '<select id="ctTag"><option value="">Mọi nhãn</option></select>' +
       (isAdmin() ? '<button id="ctTags" class="ghost">🏷️ Quản lý nhãn</button>' : "") +
-      (state.me && (state.me.role === "ws_admin" || state.me.role === "operator") ? '<button id="ctExport" class="ghost" title="Tải file Excel toàn bộ thông tin contact của kênh đang chọn (kênh Zalo cá nhân kèm danh bạ Zalo đầy đủ)">⬇ Xuất Excel</button>' : "") +
+      (canOperate() ? '<button id="ctExport" class="ghost" title="Tải file Excel toàn bộ thông tin contact của kênh đang chọn (kênh Zalo cá nhân kèm danh bạ Zalo đầy đủ)">⬇ Xuất Excel</button>' : "") +
       "</div>" +
       '<div id="ctList" style="margin-top:12px"><span class="muted">Đang tải…</span></div>';
     var all = [];
@@ -4223,7 +4384,7 @@ ${LIBRARY_EDITOR_UI}
       right.appendChild(bc);
       var ro = j.readonly;
       var tb = el("div", { "class": "row", style: "margin:10px 0 8px;gap:6px;flex-wrap:wrap;align-items:center" });
-      tb.innerHTML = (ro ? '<span class="pill">Chỉ xem — do hệ thống Skill quản lý</span>'
+      tb.innerHTML = (ro ? '<span class="pill">' + (j.sharedReadOnly || j.viewOnly ? "Chỉ xem — thư mục dùng chung của mọi agent" : "Chỉ xem — do hệ thống Skill quản lý") + '</span>'
         : '<button id="libUp" class="sm">⬆ Tải file lên</button><button id="libUpDir" class="ghost sm" title="Tải lên cả thư mục (giữ thư mục con)">⬆ Tải thư mục lên</button><button id="libMk" class="ghost sm">＋ Thư mục</button><button id="libMd" class="ghost sm">＋ File Markdown</button>') +
         '<button id="libZip" class="ghost sm" title="Đóng gói thư mục đang mở (gồm thư mục con) thành .zip">⬇ Tải thư mục (.zip)</button>' +
         '<button id="libTrash" class="ghost sm">🗑 Thùng rác</button><span id="libMsg" class="muted" style="font-size:.82rem"></span>';
@@ -4929,7 +5090,7 @@ ${CHAT_UI}
     var si = id.indexOf("/"); if (si >= 0) id = id.slice(0, si);
     if (isMember() && !(id === "inbox" && (state.inboxChannels || []).length)) id = "chat";
     var n = null; for (var i = 0; i < NAV.length; i++) if (NAV[i].id === id) n = NAV[i];
-    if (n && n.admin && !isAdmin()) id = "overview";
+    if (n && ((n.admin && !isAdmin()) || (n.full && isScoped()))) id = "overview";
     var fn = PAGES[id] || PAGES.overview;
     try { fn(); } catch (e) { $("#main").innerHTML = '<div class="card err">Lỗi render: ' + esc(e.message) + "</div>"; }
   }

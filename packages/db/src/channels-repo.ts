@@ -1,6 +1,7 @@
 import { and, eq, sql } from "drizzle-orm";
 import type { WorkspaceContext } from "@penai/shared";
 import type { Db } from "./client.js";
+import { agentScopeSql } from "./agent-scope.js";
 import { withWorkspace } from "./context.js";
 import {
   channels,
@@ -41,7 +42,8 @@ export async function listEnabledChannels(db: Db): Promise<EnabledChannel[]> {
 }
 
 export async function listChannels(db: Db, ctx: WorkspaceContext) {
-  return withWorkspace(db, ctx, (tx) => tx.select().from(channels));
+  // Người bị giới hạn theo agent chỉ thấy kênh đang gắn agent của mình
+  return withWorkspace(db, ctx, (tx) => tx.select().from(channels).where(agentScopeSql(ctx, sql`${channels.agentId}`)));
 }
 
 export async function createChannel(
@@ -80,7 +82,11 @@ export async function getChannelById(
   id: string,
 ): Promise<ChannelRow | null> {
   const rows = await withWorkspace(db, ctx, (tx) =>
-    tx.select().from(channels).where(eq(channels.id, id)).limit(1),
+    tx
+      .select()
+      .from(channels)
+      .where(and(eq(channels.id, id), agentScopeSql(ctx, sql`${channels.agentId}`)))
+      .limit(1),
   );
   return rows[0] ?? null;
 }

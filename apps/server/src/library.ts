@@ -21,7 +21,10 @@ import { basename, dirname, join, resolve, sep } from "node:path";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { hasRole, logger, type WorkspaceContext } from "@penai/shared";
-import { getAgentById, listAgents, recordAudit, type Db } from "@penai/db";
+import { getAgentById, listAgents, recordAudit, type Db,
+  canEditSomeAgents,
+  isAgentScoped,
+} from "@penai/db";
 import AdmZip from "adm-zip";
 import { assertRealPathInside, extractDocumentText } from "@penai/tools";
 import { agentLibraryDir, libraryWorkspaceRoot, sharedDirFor } from "./library-paths.js";
@@ -122,6 +125,8 @@ interface Scope {
   name: string;
   agentKey?: string;
   libraryWritable?: boolean;
+  /** Người bị giới hạn theo agent: thư mục chung của bộ phận chỉ xem. */
+  viewOnly?: boolean;
 }
 
 async function resolveScope(
@@ -136,6 +141,7 @@ async function resolveScope(
       kind: "shared",
       root: sharedDirFor(dataDir, ctx.workspaceId),
       name: "Chung cả bộ phận",
+      viewOnly: isAgentScoped(ctx),
     };
   }
   if (!UUID_RE.test(scopeId)) throw new HttpError(404, "Không có thư viện này");
@@ -153,10 +159,11 @@ async function resolveScope(
 
 /** shared/skills/ và AGENT.md hệ thống tự quản — skills chỉ xem. */
 function isProtected(scope: Scope, rel: string): boolean {
-  return scope.kind === "shared" && (rel === "skills" || rel.startsWith("skills/"));
+  return scope.viewOnly === true || (scope.kind === "shared" && (rel === "skills" || rel.startsWith("skills/")));
 }
 
 function assertMutable(scope: Scope, rel: string): void {
+  if (scope.viewOnly) throw new HttpError(403, "Thư mục chung cả bộ phận: tài khoản của bạn chỉ được xem");
   if (isProtected(scope, rel)) {
     throw new HttpError(403, "Thư mục skills/ do hệ thống Skill quản lý — sửa ở trang Skills");
   }
@@ -281,7 +288,7 @@ export function registerLibraryRoutes(app: FastifyInstance, deps: { db: Db; data
         files: s.files,
       });
     }
-    return { scopes, usedBytes: used, ...libraryLimits(), canToggleWrite: hasRole(ctx.role, "ws_admin") };
+    return { scopes, usedBytes: used, ...libraryLimits(), canToggleWrite: canEditSomeAgents(ctx), sharedReadOnly: isAgentScoped(ctx) };
   });
 
   // Liệt kê 1 thư mục
@@ -514,6 +521,7 @@ export function registerLibraryRoutes(app: FastifyInstance, deps: { db: Db; data
       })) as TrashMeta;
       const rel = cleanRel(meta.path);
       if (!rel) throw new HttpError(400, "Mục hỏng");
+      assertMutable(scope, rel);
       const parentRel = rel.includes("/") ? rel.slice(0, rel.lastIndexOf("/")) : "";
       await mkdir(scope.root, { recursive: true });
       const parentAbs = await absIn(scope.root, parentRel);
@@ -540,6 +548,7 @@ export function registerLibraryRoutes(app: FastifyInstance, deps: { db: Db; data
       const meta = JSON.parse(await readFile(join(dir, "meta.json"), "utf8").catch(() => {
         throw new HttpError(404, "Không có mục này trong thùng rác");
       })) as TrashMeta;
+      if (scope.viewOnly) assertMutable(scope, meta.path);
       await rm(dir, { recursive: true, force: true });
       await recordAudit(db, ctx, "library.purge", { scope: scope.id, agentKey: scope.agentKey, path: meta.path });
       return { ok: true };

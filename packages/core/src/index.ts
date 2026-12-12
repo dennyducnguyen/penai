@@ -1,5 +1,6 @@
 export * from "./keyed-queue.js";
 export * from "./agent-loop.js";
+export * from "./context-budget.js";
 export * from "./run-text.js";
 export * from "./scheduler.js";
 export * from "./cron.js";

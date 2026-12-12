@@ -7,6 +7,7 @@
 //   Trang Quy trình (engine thật, host giả):      http://127.0.0.1:18899/#/workflows
 //   Trang Dữ liệu (CSDL giả trong RAM):           http://127.0.0.1:18899/#/database
 //   Chat (trả lời giả chạy từng chữ) + Inbox giả:  http://127.0.0.1:18899/#/chat  ·  #/inbox
+//   Xem bằng tài khoản Vận hành chỉ phụ trách 1 agent: http://127.0.0.1:18899/mock/scoped (về Quản trị: /mock/admin)
 //   Providers + Kết nối HoiAI (mã kích hoạt giả):  http://127.0.0.1:18899/#/providers
 import { createServer, type IncomingMessage } from "node:http";
 import { BrandingSchema } from "../packages/shared/src/index.js";
@@ -19,7 +20,14 @@ import { buildCreateTable, buildDbQuery, runWorkflow, suggestColumns, validateDe
 
 const port = Number(process.env.PORT ?? 18899);
 const branding = BrandingSchema.parse({});
-const agents = [{ id: "a1", key: "tro-ly", name: "Trợ lý", provider: "codex", model: "gpt-5.5" }];
+const agents = [
+  { id: "a1", key: "tro-ly", name: "Trợ lý", provider: "codex", model: "gpt-5.5" },
+  { id: "a2", key: "ke-toan", name: "Kế toán", provider: "codex", model: "gpt-5.5" },
+];
+const mockSkills = [
+  { id: "sk1", slug: "bao-gia", name: "Báo giá", description: "Lập báo giá theo mẫu công ty", version: 3, enabled: true, visibility: "granted", fileCount: 2, agentIds: ["a1"], canManage: true },
+  { id: "sk2", slug: "quy-dinh-chung", name: "Quy định chung", description: "Quy định trả lời chung", version: 1, enabled: true, visibility: "workspace", fileCount: 0, agentIds: [], canManage: true },
+];
 const me = {
   user: { id: "u1", email: "admin@example.com", name: "Quản trị" },
   workspace: { id: "w1", name: "Công ty" },
@@ -27,9 +35,14 @@ const me = {
   roleLabel: "Quản trị",
   authKind: "web",
   mustChangePassword: false,
+  agentScope: "all",
+  agentIds: [] as string[],
+  canEditAgents: true,
 };
+const isScopedMock = () => me.agentScope === "selected";
 const users = [
   { id: "u1", name: "Quản trị", email: "admin@example.com", role: "ws_admin", agentIds: [], isActive: true, lastLoginAt: new Date().toISOString() },
+  { id: "u3", name: "Vận hành B", email: "vhb@example.com", role: "operator", agentScope: "selected", canEditAgents: true, agentIds: ["a1"], isActive: true, lastLoginAt: null },
   { id: "u2", name: "Nhân viên A", email: "nva@example.com", role: "member", agentIds: ["a1"], isActive: true, lastLoginAt: null },
 ];
 
@@ -174,7 +187,7 @@ mockTables.push({
     trang_thai: ["moi", "dang_giao", "da_giao", "huy"][i % 4],
   })),
 });
-const mockTableView = (t: MockTable) => ({ name: t.name, kind: t.kind, comment: t.comment, rowsEstimate: t.rows.length, sizeBytes: JSON.stringify(t.rows).length * 2, columns: t.columns, primaryKey: t.primaryKey, constraints: [], indexes: [] });
+const mockTableView = (t: MockTable) => ({ name: t.name, kind: t.kind, comment: t.comment, rowsEstimate: t.rows.length, sizeBytes: JSON.stringify(t.rows).length * 2, columns: t.columns, primaryKey: t.primaryKey, constraints: [], indexes: [], agentIds: ["a1"], canWrite: true });
 const mockSchema = () => ({ schema: "wsdb_mock", sizeBytes: mockTables.reduce((n, t) => n + JSON.stringify(t.rows).length * 2, 0), quotaBytes: 500 * 1048576, tables: mockTables.map(mockTableView) });
 function mockDbQuery(sql: string, params: unknown[], dryRun: boolean) {
   const m = /from\s+"?([a-z_0-9]+)"?/i.exec(sql);
@@ -372,9 +385,17 @@ createServer(async (req, res) => {
     res.writeHead(200, { "content-type": "image/svg+xml" });
     return res.end(defaultLogoSvg(branding));
   }
+  if (path === "/mock/scoped" || path === "/mock/admin") {
+    const on = path === "/mock/scoped";
+    Object.assign(me, { role: on ? "operator" : "ws_admin", roleLabel: on ? "Vận hành" : "Quản trị", agentScope: on ? "selected" : "all", agentIds: on ? ["a1"] : [] });
+    res.writeHead(302, { location: "/" });
+    return res.end();
+  }
+  if (path === "/v1/skills" && method === "GET") return json({ skills: mockSkills.map((s) => ({ ...s, canManage: !isScopedMock() || s.visibility === "granted" })) });
+  if (/^\/v1\/users\/[^/]+$/.test(path)) return json({ ok: true, ownedWorkflows: path.endsWith("u3") ? mockWfs.slice(0, 2).map((w) => ({ id: w.id, name: w.definition.name, enabled: w.enabled })) : [] });
   if (path === "/auth/me") return json(me);
   if (path === "/v1/users") return json({ users, agents });
-  if (path === "/v1/agents") return json({ agents });
+  if (path === "/v1/agents") return json({ agents: isScopedMock() ? agents.slice(0, 1) : agents });
 
   // ----- Trình duyệt (hồ sơ cookie — giá trị cookie không bao giờ trả ra) -----
   if (path === "/v1/browser" && method === "GET") return json(browserView());
@@ -565,7 +586,7 @@ type MockWf = {
   runs: Array<{ run: Record<string, unknown>; steps: StepLog[] }>;
 };
 const mockWfs: MockWf[] = [];
-const mockSecrets = [{ id: "s1", name: "MISA_API_KEY", note: "Khóa API MISA", createdAt: iso(500), updatedAt: iso(100) }];
+const mockSecrets = [{ id: "s1", agentIds: ["a1"], name: "MISA_API_KEY", note: "Khóa API MISA", createdAt: iso(500), updatedAt: iso(100) }];
 const wfCatalog = {
   channels: [
     { id: "ch1", ref: "telegram:Bot", kind: "telegram", name: "Bot", enabled: true, running: true, chats: [{ to: "1068263601", title: "IMGROUP Đức" }, { to: "-100222", title: "Nhóm kinh doanh" }], toHint: "chat id Telegram" },
@@ -622,7 +643,7 @@ async function workflowMock(path: string, method: string, req: IncomingMessage, 
     return json({ secret: { name: b.name } });
   }
   if (path === "/v1/workflows" && method === "GET") {
-    return json({ workflows: mockWfs.map((w) => ({ ...wfPresent(w), definition: undefined, stepCount: JSON.stringify(w.definition.steps).split('"id"').length - 1 })), running: 0, enabled: true });
+    return json({ workflows: mockWfs.map((w, i) => ({ ...wfPresent(w), definition: undefined, stepCount: JSON.stringify(w.definition.steps).split('"id"').length - 1, agentIds: i === 0 ? ["a1"] : [], canManage: !isScopedMock() || i === 0, ...(i === 1 && !isScopedMock() ? { suggestedAgentIds: ["a1"] } : {}) })), running: 0, enabled: true });
   }
   if (path === "/v1/workflows/templates") return json({ templates: WORKFLOW_TEMPLATES });
   if (path === "/v1/workflows/catalog") return json({ ...wfCatalog, stepTypes: {}, database: { tables: mockSchema().tables.map((t) => ({ name: t.name, kind: t.kind, comment: t.comment, rows: t.rowsEstimate, primaryKey: t.primaryKey, columns: t.columns.map((c) => ({ name: c.name, type: c.type, primaryKey: c.primaryKey, unique: c.unique, identity: c.identity, notNull: c.notNull, hasDefault: c.default !== null })) })) } });

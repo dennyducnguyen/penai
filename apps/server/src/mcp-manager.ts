@@ -15,7 +15,7 @@ import {
   type McpRichResult,
   type McpTool,
 } from "@penai/mcp";
-import type { RawToolHandler } from "@penai/tools";
+import { describeMcpServer, type McpGatewayServer, type RawToolHandler } from "@penai/tools";
 
 /** Phần giao diện của McpConnection mà manager cần — cho phép test inject bản giả. */
 export interface McpConnectionLike {
@@ -24,6 +24,8 @@ export interface McpConnectionLike {
   callTool(name: string, args: Record<string, unknown>): Promise<string>;
   /** Bản giàu content (ảnh/link) — connection giả trong test có thể không có. */
   callToolRich?(name: string, args: Record<string, unknown>): Promise<McpRichResult>;
+  /** Chỉ dẫn server tự gửi về (connection giả trong test có thể không có). */
+  instructions?(): string;
   ping(): Promise<boolean>;
   close(): Promise<void>;
 }
@@ -44,6 +46,8 @@ export interface McpStatus {
   connected: boolean;
   toolCount: number;
   tools: string[];
+  /** Chỉ dẫn sử dụng MCP tự gửi về. */
+  instructions?: string;
   error?: string;
   connectedAt?: string;
   /** Server yêu cầu OAuth — người dùng cần mở authUrl để đồng ý. */
@@ -112,6 +116,9 @@ class InternalMcpConnection implements McpConnectionLike {
   }
   callToolRich(name: string, args: Record<string, unknown>): Promise<McpRichResult> {
     return this.inner.callToolRich(name, args);
+  }
+  instructions(): string {
+    return this.inner.instructions();
   }
   ping(): Promise<boolean> {
     return this.inner.ping();
@@ -253,6 +260,7 @@ export class McpManager {
       st.connected = true;
       st.toolCount = tools.length;
       st.tools = tools.map((t) => t.name);
+      st.instructions = conn.instructions?.() ?? "";
       st.connectedAt = new Date().toISOString();
       rt.reconnectAttempts = 0;
       rt.nextRetryAt = 0;
@@ -449,6 +457,44 @@ export class McpManager {
         return f.allow === null || f.allow.has(t.toolName);
       })
       .map((t) => t.handler);
+  }
+
+  /**
+   * MCP + tool theo quyền đã hợp nhất, gom theo server — để agent chọn MCP trước rồi
+   * mới chọn tool. `hints`: mô tả và tool ghim do quản trị viên đặt (đọc mới từ DB).
+   */
+  gatewayServers(
+    workspaceId: string,
+    access: McpAccess | undefined,
+    hints: Map<string, { description: string; pinnedTools: string[] }>,
+  ): McpGatewayServer[] {
+    const allowed = new Set(this.toolsFor(workspaceId, access).map((h) => h.name));
+    const out = new Map<string, McpGatewayServer>();
+    for (const t of this.byWorkspace.get(workspaceId) ?? []) {
+      if (!allowed.has(t.handler.name)) continue;
+      const e = out.get(t.serverId) ?? {
+        id: t.serverId,
+        name: t.serverName,
+        description: "",
+        pinned: hints.get(t.serverId)?.pinnedTools ?? [],
+        tools: [],
+      };
+      e.tools.push({
+        name: t.handler.name,
+        toolName: t.toolName,
+        description: t.handler.description,
+        parameters: t.handler.parameters,
+      });
+      out.set(t.serverId, e);
+    }
+    for (const s of out.values()) {
+      s.description = describeMcpServer({
+        description: hints.get(s.id)?.description ?? "",
+        instructions: this.status.get(s.id)?.instructions ?? "",
+        tools: s.tools,
+      });
+    }
+    return [...out.values()];
   }
 
   /**

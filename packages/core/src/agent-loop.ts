@@ -10,7 +10,8 @@ import type {
   Provider,
   ProviderChatMessage,
 } from "@penai/providers";
-import type { ExecSandboxOptions, ToolContext, ToolRegistry } from "@penai/tools";
+import { unwrapMcpCall, type ExecSandboxOptions, type ToolContext, type ToolRegistry } from "@penai/tools";
+import { compactToolResults, CONTEXT_SOFT_CHARS, isContextTooLong, RepeatDetector } from "./context-budget.js";
 
 export interface MessageStore {
   loadMessages(
@@ -114,6 +115,8 @@ export interface AgentLoopDeps {
   cron?: ToolContext["cron"];
   /** Quy trình tự động (tool workflow_*) — chỉ khi đang chat trực tiếp với người dùng. */
   workflows?: ToolContext["workflows"];
+  /** CSDL của workspace (tool db_*) — chỉ khi người có vai trò đang chat trên Dashboard. */
+  database?: ToolContext["database"];
   /** Trình duyệt của lượt chạy (tool browser) — forward vào ToolContext. */
   browser?: ToolContext["browser"];
   delegate?: (toAgentKey: string, task: string) => Promise<string>;
@@ -312,6 +315,8 @@ export async function* runAgent(
   const toolDefs = deps.tools.definitions();
   let iterations = 0;
   const usage: ChatUsage = { inputTokens: 0, outputTokens: 0 };
+  const repeats = new RepeatDetector();
+  let overflowRetries = 0;
 
   while (true) {
     if (signal?.aborted) {
@@ -324,7 +329,11 @@ export async function* runAgent(
     // Hết số vòng (không phải agent vốn không có tool): nhắc mô hình tổng kết,
     // nếu không nhiều mô hình trả về rỗng vì đang dở việc mà mất tool.
     const outOfSteps = !useTools && toolDefs.length > 0 && iterations > 0;
+    // Lượt dài: thu gọn kết quả tool cũ trước khi ngữ cảnh đầy
+    const compacted = compactToolResults(transcript);
+    if (compacted) logger.info({ sessionId, iterations, compacted }, "agent loop: thu gọn kết quả tool cũ");
     let response;
+    let streamed = false;
     try {
       for await (const ev of deps.provider.chatStream({
         model: agent.model,
@@ -336,11 +345,22 @@ export async function* runAgent(
         ...(agent.reasoningEffort ? { reasoningEffort: agent.reasoningEffort } : {}),
         ...(signal ? { signal } : {}),
       })) {
-        if (ev.type === "text_delta") yield ev;
-        else response = ev.response;
+        if (ev.type === "text_delta") {
+          streamed = true;
+          yield ev;
+        } else response = ev.response;
       }
     } catch (err) {
       const message = (err as Error).message;
+      // Mô hình có ngữ cảnh nhỏ hơn mức ước lượng → thu gọn mạnh hơn rồi thử lại
+      if (!signal?.aborted && !streamed && overflowRetries < 2 && isContextTooLong(message)) {
+        overflowRetries += 1;
+        const n = compactToolResults(transcript, CONTEXT_SOFT_CHARS / (overflowRetries * 4), overflowRetries === 1 ? 3 : 1);
+        if (n) {
+          logger.warn({ sessionId, iterations, compacted: n }, "agent loop: ngữ cảnh quá dài — thu gọn rồi thử lại");
+          continue;
+        }
+      }
       if (!signal?.aborted) {
         logger.warn(
           { sessionId, provider: deps.provider.name, model: agent.model, iterations },
@@ -418,9 +438,13 @@ export async function* runAgent(
     // quả tool của vòng này, chỉ trong lượt chạy hiện tại (không lưu lịch sử).
     const toolImages: string[] = [];
     for (const tc of response.toolCalls as ToolCallData[]) {
-      yield { type: "tool_call", id: tc.id, name: tc.name, args: tc.args };
+      // Tool MCP gọi qua mcp_call: nhật ký, hook, giao diện hiện tên tool thật
+      const real = unwrapMcpCall(tc.name, tc.args);
+      const shownName = real?.tool || tc.name;
+      const shownArgs = real?.tool ? real.args : tc.args;
+      yield { type: "tool_call", id: tc.id, name: shownName, args: shownArgs };
       if (deps.onEvent) {
-        await deps.onEvent("pre_tool_use", { tool: tc.name, args: tc.args }).catch(() => {});
+        await deps.onEvent("pre_tool_use", { tool: shownName, args: shownArgs }).catch(() => {});
       }
       const res = await deps.tools.execute(tc.name, tc.args, {
         ctx,
@@ -447,6 +471,7 @@ export async function* runAgent(
         ...(deps.timezone ? { timezone: deps.timezone } : {}),
         ...(deps.cron ? { cron: deps.cron } : {}),
         ...(deps.workflows ? { workflows: deps.workflows } : {}),
+        ...(deps.database ? { database: deps.database } : {}),
         ...(deps.browser ? { browser: deps.browser } : {}),
         showImage: (dataUrl: string) => {
           if (toolImages.length < 4) toolImages.push(dataUrl);
@@ -458,7 +483,7 @@ export async function* runAgent(
       });
       if (deps.onEvent) {
         await deps.onEvent("post_tool_use", {
-          tool: tc.name,
+          tool: shownName,
           result: res.result,
           isError: res.isError,
         }).catch(() => {});
@@ -466,7 +491,7 @@ export async function* runAgent(
       yield {
         type: "tool_result",
         id: tc.id,
-        name: tc.name,
+        name: shownName,
         result: res.result,
         isError: res.isError,
       };
@@ -483,7 +508,7 @@ export async function* runAgent(
       transcript.push({
         role: "tool",
         toolCallId: tc.id,
-        content: res.result,
+        content: res.result + (repeats.note(tc.name, tc.args, res.result) ?? ""),
       });
     }
     if (toolImages.length) {

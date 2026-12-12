@@ -1,6 +1,7 @@
 import { eq, sql } from "drizzle-orm";
 import type { WorkspaceContext } from "@penai/shared";
 import type { Db } from "./client.js";
+import { agentScopeSql } from "./agent-scope.js";
 import { withWorkspace } from "./context.js";
 import { contactTags } from "./schema.js";
 
@@ -202,6 +203,7 @@ async function queryOverview(db: Db, ctx: WorkspaceContext, contactId: string | 
       LEFT JOIN channels ch ON ch.id = c.channel_id
       LEFT JOIN principal_profiles pp ON pp.principal_id = c.principal_id
       WHERE (${contactId}::uuid IS NULL OR c.id = ${contactId}::uuid)
+        AND ${agentScopeSql(ctx, sql`ch.agent_id`)}
       ORDER BY c.last_seen DESC
     `);
     return (res.rows as Array<Record<string, unknown>>).map(mapOverview);
@@ -516,7 +518,7 @@ export async function listMemoriesForUserKey(
       SELECT m.id, m.agent_id, a.key AS agent_key, a.name AS agent_name, m.tier, m.content,
              m.importance, m.pinned, m.created_at
       FROM memories m JOIN agents a ON a.id = m.agent_id
-      WHERE m.user_key = ${userKey}
+      WHERE m.user_key = ${userKey} AND ${agentScopeSql(ctx, sql`m.agent_id`)}
       ORDER BY m.pinned DESC, m.importance DESC, m.created_at DESC
       LIMIT 200
     `);
@@ -552,7 +554,7 @@ export async function getPersonRelated(
       SELECT d.id, a.key AS agent_key, a.name AS agent_name, d.path,
              octet_length(d.content) AS bytes, d.updated_at
       FROM memory_documents d JOIN agents a ON a.id = d.agent_id
-      WHERE d.user_key = ${input.userKey}
+      WHERE d.user_key = ${input.userKey} AND ${agentScopeSql(ctx, sql`d.agent_id`)}
       ORDER BY d.updated_at DESC
       LIMIT 100
     `);
@@ -565,6 +567,7 @@ export async function getPersonRelated(
           JOIN sessions s ON s.id = cs.session_id
           LEFT JOIN agents a ON a.id = s.agent_id
           WHERE cs.channel_id = ${input.channelId} AND cs.chat_key = ${input.externalId}
+            AND ${agentScopeSql(ctx, sql`s.agent_id`)}
           ORDER BY cs.last_active DESC
         `)
       : { rows: [] };

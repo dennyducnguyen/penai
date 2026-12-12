@@ -21,7 +21,7 @@ Cả hai đi qua cùng middleware trong `apps/server/src/web-auth.ts` → cùng 
 | Role | Thấy gì | Làm gì |
 |---|---|---|
 | `ws_admin` | mọi menu | cấu hình, tạo/sửa/khóa người dùng, đặt lại mật khẩu, khóa API |
-| `operator` | mọi menu vận hành | chat mọi agent, kênh, cron, kho tri thức |
+| `operator` | mọi menu vận hành, hoặc chỉ agent được chọn | chat, kênh, lịch hẹn, quy trình, dữ liệu, thư viện — xem "Vận hành theo agent được chọn" |
 | `viewer` | chỉ đọc | không chat |
 | `member` (mới) | **chỉ trang Chat** | chat với agent được gán trong `agent_user_grants`, chỉ thấy phiên chat của mình |
 
@@ -29,6 +29,34 @@ Cả hai đi qua cùng middleware trong `apps/server/src/web-auth.ts` → cùng 
 `/auth/me|logout|change-password`, `GET /v1/agents` (chỉ id/key/name/provider/model — không lộ system prompt),
 `GET|POST /v1/sessions`, `GET /v1/sessions/:id/messages`, `DELETE /v1/sessions/:id`, `POST /v1/chat`.
 Lọc agent nằm ở tầng repo (`listAgents`, `getAgentByKey/ById` → `canAccessAgent`), phiên theo `sessions.owner_user_id`.
+
+## Vận hành theo agent được chọn (từ 1.26.0)
+
+Người dùng → **Sửa** → Vai trò **Vận hành** → **Phạm vi agent** = *Chỉ agent được chọn* → tick agent.
+Người đó chỉ thấy và quản lý các agent được tick:
+
+| Phần | Làm được | Chỉ xem / không thấy |
+|---|---|---|
+| Agent | sửa tên, model, prompt, Thinking, số vòng, skill được cấp | tạo, xóa agent; bật/tắt tool; cấp MCP; hồ sơ trình duyệt (Quản trị làm) |
+| Skill | tạo, sửa, xóa skill chỉ dùng cho agent của mình | skill dùng chung với agent khác: chỉ xem. Bấm **Tạo bản riêng** để có bản sửa được cho agent của mình |
+| Lịch hẹn, trí nhớ | đầy đủ trên agent của mình | trí nhớ chung của workspace: chỉ xem |
+| Thư viện file | thêm, sửa, xóa trong thư viện của agent | thư mục chung `shared/`: chỉ xem |
+| Kênh, contact, Inbox | xem kênh đang gắn agent của mình, sửa hồ sơ / nhãn contact và trả lời Inbox của các kênh đó | thêm, sửa, kết nối lại kênh; xuất Excel chỉ gồm contact thuộc phạm vi |
+| Quy trình, khóa bí mật, bảng dữ liệu | đầy đủ trên thứ **chỉ thuộc agent của mình** | thứ gắn cả agent khác: chỉ xem. Thứ chưa gắn agent: không thấy |
+| Providers, MCP, Custom Tools, Vault, Knowledge Graph, Hooks, Webhooks, Traces, Audit, Người dùng, Khóa API | — | không thấy |
+
+Ô **Được sửa cấu hình agent** bật/tắt quyền sửa agent, skill, lịch hẹn. Tắt ô này thì người Vận hành vẫn
+làm được thư viện, trí nhớ, quy trình, dữ liệu, contact.
+
+**Việc cần làm một lần khi bắt đầu dùng**: quy trình, bảng dữ liệu, khóa bí mật có sẵn đang là "dùng chung".
+Người Quản trị mở trang **Quy trình** → nút **🤖 Gắn agent theo gợi ý**; trang **Dữ liệu** → bảng → **Cấu trúc**
+→ **Thuộc agent → Đổi**; **🔑 Khóa bí mật** → nút 🤖.
+
+**Quy trình chạy bằng quyền của người sở hữu.** Khóa, gỡ hoặc thu hẹp phạm vi một người đang sở hữu quy trình thì
+Dashboard liệt kê các quy trình đó và cho chuyển sang người khác ngay.
+
+Máy chủ chặn bằng danh sách cho phép (`SCOPED_ALLOW` trong `web-auth.ts`: đường dẫn không có trong danh sách thì bị từ chối)
+và lọc ở tầng dữ liệu theo `ctx.agentIds`; agent, quy trình, MCP ngoài chạy thay người đó cũng chịu đúng giới hạn này.
 
 ## Tài khoản quản trị đầu tiên
 
@@ -51,8 +79,8 @@ Tạo thêm người dùng thì vào Dashboard → **Người dùng** (tài kho�
 | `GET /auth/me` | mọi role | user, workspace, role, roleLabel, authKind, mustChangePassword |
 | `POST /auth/change-password {currentPassword,newPassword}` | phiên web | thu hồi mọi phiên cũ, cấp cookie mới |
 | `GET /v1/users` | ws_admin | users + agents + roles |
-| `POST /v1/users {email,name,password,role,agentIds,mustChangePassword}` | ws_admin | email đã có ở workspace khác → chỉ thêm membership |
-| `PATCH /v1/users/:id {name,role,isActive,agentIds}` | ws_admin | không tự hạ quyền / tự khóa |
+| `POST /v1/users {email,name,password,role,agentIds,agentScope,canEditAgents,mustChangePassword}` | ws_admin | email đã có ở workspace khác → chỉ thêm membership |
+| `PATCH /v1/users/:id {name,role,isActive,agentIds,agentScope,canEditAgents}` | ws_admin | không tự hạ quyền / tự khóa; trả `ownedWorkflows` (quy trình người đó đang sở hữu) |
 | `POST /v1/users/:id/password {password,mustChange}` | ws_admin | thu hồi mọi phiên của user |
 | `DELETE /v1/users/:id` | ws_admin | gỡ membership + grants; không tự gỡ |
 

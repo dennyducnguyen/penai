@@ -52,6 +52,7 @@ export { cronCreateTool, cronListTool, cronUpdateTool, cronDeleteTool } from "./
 export { dbSchemaTool, dbQueryTool } from "./builtin/database.js";
 export { workflowListTool, workflowGetTool, workflowCatalogTool, workflowCreateTool, workflowUpdateTool, workflowTestTool, workflowRunTool, workflowRunsTool, workflowDeleteTool } from "./builtin/workflow.js";
 export * from "./custom-tool.js";
+export * from "./mcp-gateway.js";
 
 import { ToolRegistry } from "./registry.js";
 import { currentTimeTool } from "./builtin/current-time.js";

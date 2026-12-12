@@ -28,6 +28,8 @@ export interface WsdbCaller {
   actor: WsdbActor;
   /** Mức tối đa được làm. */
   allow: WsdbStatementKind;
+  /** Bảng mới do người bị giới hạn tạo thuộc các agent này (mặc định: mọi agent của họ). */
+  newTableAgentIds?: string[];
 }
 
 /** Vai trò → mức được làm trên CSDL: viewer chỉ đọc; operator trở lên đọc, ghi, đổi cấu trúc. */
@@ -79,6 +81,7 @@ export class WsdbService {
       dryRun: input.dryRun === true,
       actor: c.actor,
       limits: this.limits(),
+      ...(c.newTableAgentIds ? { newTableAgentIds: c.newTableAgentIds } : {}),
     });
   }
 
@@ -109,10 +112,16 @@ export class WsdbService {
   }
 
   /** Bảng nào được quy trình nào đọc / ghi (dò bước db). */
-  async usage(ctx: WorkspaceContext): Promise<Record<string, Array<{ workflowId: string; name: string; reads: boolean; writes: boolean }>>> {
+  async usage(ctx: WorkspaceContext): Promise<{
+    usage: Record<string, Array<{ workflowId: string; name: string; reads: boolean; writes: boolean }>>;
+    /** bảng → agent của các quy trình đang dùng bảng (gợi ý "Thuộc agent"). */
+    agents: Record<string, string[]>;
+  }> {
+    const agents: Record<string, string[]> = {};
     const schema = wsdbSchemaName(ctx.workspaceId);
     const out: Record<string, Array<{ workflowId: string; name: string; reads: boolean; writes: boolean }>> = {};
-    const add = (table: string, wf: { id: string; name: string }, w: boolean) => {
+    const add = (table: string, wf: { id: string; name: string; agentIds: string[] }, w: boolean) => {
+      agents[table] = [...new Set([...(agents[table] ?? []), ...wf.agentIds])];
       const list = (out[table] ??= []);
       let e = list.find((x) => x.workflowId === wf.id);
       if (!e) list.push((e = { workflowId: wf.id, name: wf.name, reads: false, writes: false }));
@@ -134,7 +143,7 @@ export class WsdbService {
         }
       }
     }
-    return out;
+    return { usage: out, agents };
   }
 
   // ---------------- bản chụp hằng ngày ----------------
@@ -194,7 +203,7 @@ export function makeDbToolApi(
   scope: { role: WorkspaceRole; agentId?: string; via?: "agent" | "mcp" },
 ): { schema(): Promise<string>; query(input: { sql: string; params?: unknown[]; confirm: boolean; dryRun: boolean }): Promise<string> } {
   const allow = allowForRole(scope.role) ?? "read";
-  const caller: WsdbCaller = { ctx, allow, actor: { via: scope.via ?? "agent", userId: ctx.userId, agentId: scope.agentId ?? null } };
+  const caller: WsdbCaller = { ctx, allow, ...(scope.agentId ? { newTableAgentIds: [scope.agentId] } : {}), actor: { via: scope.via ?? "agent", userId: ctx.userId, agentId: scope.agentId ?? null } };
   return {
     schema: () => svc.schemaText(ctx),
     query: async (input) => formatDbResult(await svc.query(caller, input)),

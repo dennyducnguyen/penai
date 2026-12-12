@@ -5,13 +5,13 @@ import {
   canAccessAgent,
   claimDueCronJobs,
   createSession,
-  getActiveMemberRole,
   getAgentById,
   getChannelById,
   getChannelSession,
   getCronJob,
   isPaired,
   listCronRuns,
+  loadMemberContext,
   recordCronRun,
   recordTraceSafe,
   updateCronNextRun,
@@ -141,12 +141,12 @@ export class CronRunner {
     if (!origin) return { ok: true, ctx: sysCtx };
 
     if (origin.kind === "web") {
-      const role = await getActiveMemberRole(db, sysCtx, origin.userId);
-      if (!role || !canChat(role)) {
+      const ctx = await loadMemberContext(db, job.workspaceId, origin.userId);
+      const role = ctx?.role;
+      if (!ctx || !role || !canChat(role)) {
         return { ok: false, reason: "Người đặt lịch không còn trong workspace, bị khóa hoặc hết quyền chat — lịch được tắt.", disable: true };
       }
-      const ctx: WorkspaceContext = { workspaceId: job.workspaceId, userId: origin.userId, role };
-      if (role === "member" && !(await canAccessAgent(db, ctx, job.agentId))) {
+      if (!(await canAccessAgent(db, ctx, job.agentId))) {
         return { ok: false, reason: "Người đặt lịch không còn được dùng agent này — lịch được tắt.", disable: true };
       }
       return { ok: true, ctx, role };

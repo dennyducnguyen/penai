@@ -29,6 +29,8 @@ import {
   isWorkspaceMember,
   listAgents,
   listWorkspaceUsers,
+  listWorkflowOwners,
+  loadMemberContext,
   lookupMemberships,
   recordAudit,
   removeWorkspaceMember,
@@ -37,9 +39,12 @@ import {
   setUserAgentGrants,
   setUserPassword,
   touchWebSession,
+  updateMemberAgentScope,
   updateMemberRole,
   updateUserProfile,
   getWorkspaceById,
+  canEditSomeAgents,
+  isAgentScoped,
   listChannels,
   listInboxChannelMembers,
   setUserInboxChannels,
@@ -130,11 +135,17 @@ export async function resolveRequestAuth(db: Db, req: FastifyRequest): Promise<A
   if (token) {
     const auth = await authenticateWebSession(db, token);
     if (!auth) return { ok: false, status: 401, error: "Phiên đăng nhập hết hạn — hãy đăng nhập lại" };
+    // Vai trò Vận hành: đọc phạm vi agent hiện tại ở mỗi request (đổi quyền là có hiệu lực ngay)
+    const ctx: WorkspaceContext | null =
+      auth.role === "operator"
+        ? await loadMemberContext(db, auth.workspaceId, auth.userId)
+        : { workspaceId: auth.workspaceId, userId: auth.userId, role: auth.role };
+    if (!ctx) return { ok: false, status: 401, error: "Phiên đăng nhập hết hạn — hãy đăng nhập lại" };
     return {
       ok: true,
       auth: {
         kind: "web",
-        ctx: { workspaceId: auth.workspaceId, userId: auth.userId, role: auth.role },
+        ctx,
         webSessionId: auth.sessionId,
         webToken: token,
         mustChangePassword: auth.mustChangePassword,
@@ -190,6 +201,58 @@ const MEMBER_ALLOW: Array<{ methods: string[]; path: RegExp }> = [
 export function memberAllowed(method: string, path: string): boolean {
   const m = method.toUpperCase();
   return MEMBER_ALLOW.some((r) => r.methods.includes(m) && r.path.test(path));
+}
+
+// ===== Allowlist cho vai trò Vận hành "Chỉ agent được chọn" (fail-closed) =====
+// Route mới mà quên khai báo ở đây → người bị giới hạn KHÔNG dùng được (an toàn).
+// Lọc theo agent nằm ở tầng dữ liệu (agent-scope.ts); sửa agent/skill/lịch còn cần
+// quyền "Được sửa cấu hình agent", kiểm trong từng route.
+
+const ID = "[0-9a-fA-F-]{36}";
+const SCOPED_ALLOW: Array<{ methods: string[]; path: RegExp }> = [
+  { methods: ["GET", "POST"], path: /^\/auth\/(me|logout|change-password)$/ },
+  // Agent, trí nhớ, lịch hẹn, skill
+  { methods: ["GET"], path: /^\/v1\/agents$/ },
+  { methods: ["PATCH"], path: new RegExp(`^/v1/agents/${ID}$`) },
+  { methods: ["GET"], path: new RegExp(`^/v1/agents/${ID}/(skills|mcp)$`) },
+  { methods: ["GET", "POST"], path: /^\/v1\/agents\/[^/]+\/memories$/ },
+  { methods: ["POST"], path: /^\/v1\/agents\/[^/]+\/memories\/prune$/ },
+  { methods: ["GET"], path: /^\/v1\/agents\/[^/]+\/memory-docs$/ },
+  { methods: ["GET", "DELETE"], path: new RegExp(`^/v1/memory-docs/${ID}$`) },
+  { methods: ["PATCH", "DELETE"], path: new RegExp(`^/v1/memories/${ID}$`) },
+  { methods: ["GET"], path: /^\/v1\/workspace-memories$/ },
+  { methods: ["GET", "POST"], path: /^\/v1\/cron$/ },
+  { methods: ["PATCH", "DELETE"], path: new RegExp(`^/v1/cron/${ID}$`) },
+  { methods: ["GET"], path: new RegExp(`^/v1/cron/${ID}/runs$`) },
+  { methods: ["GET", "POST", "PUT", "PATCH", "DELETE"], path: /^\/v1\/skills(\/.*)?$/ },
+  // Chat, phiên, kênh đang gắn agent của mình, contact, Inbox
+  { methods: ["GET", "POST"], path: /^\/v1\/sessions$/ },
+  { methods: ["GET"], path: /^\/v1\/sessions\/(export|[^/]+\/messages)$/ },
+  { methods: ["PATCH", "DELETE"], path: new RegExp(`^/v1/sessions/${ID}$`) },
+  { methods: ["POST"], path: new RegExp(`^/v1/sessions/${ID}/consolidate$`) },
+  { methods: ["POST"], path: /^\/v1\/chat$/ },
+  { methods: ["GET"], path: /^\/v1\/chat\/files$/ },
+  { methods: ["GET"], path: /^\/v1\/channels$/ },
+  { methods: ["GET"], path: /^\/v1\/contact-tags$/ },
+  { methods: ["GET"], path: /^\/v1\/contacts(\/.*)?$/ },
+  { methods: ["PUT"], path: new RegExp(`^/v1/contacts/${ID}/(profile|tags|user-md)$`) },
+  { methods: ["GET", "POST", "PUT"], path: /^\/v1\/(?:zalo-)?inbox\/.+$/ },
+  // Thư viện file (thư mục chung chỉ xem)
+  { methods: ["GET", "POST", "PUT", "DELETE"], path: /^\/v1\/library(\/.*)?$/ },
+  // Quy trình, khóa bí mật, dữ liệu — lọc theo "Thuộc agent" trong từng dịch vụ
+  { methods: ["GET", "POST", "PUT", "PATCH", "DELETE"], path: /^\/v1\/workflows(\/.*)?$/ },
+  { methods: ["GET", "POST", "DELETE"], path: /^\/v1\/secrets(\/.*)?$/ },
+  { methods: ["GET", "POST", "PATCH", "DELETE"], path: /^\/v1\/db\/(schema|query|build|suggest-columns|snapshots(\/.*)?|tables(\/.*)?)$/ },
+  // Danh mục để chọn model / tool khi sửa agent, và kết nối MCP của chính mình
+  { methods: ["GET"], path: /^\/v1\/(providers|models|tools|usage)$/ },
+  { methods: ["GET"], path: /^\/v1\/providers\/[^/]+\/models$/ },
+  { methods: ["GET"], path: /^\/v1\/mcp-server$/ },
+  { methods: ["DELETE"], path: new RegExp(`^/v1/mcp-server/connections/${ID}$`) },
+];
+
+export function scopedOperatorAllowed(method: string, path: string): boolean {
+  const m = method.toUpperCase() === "HEAD" ? "GET" : method.toUpperCase();
+  return SCOPED_ALLOW.some((r) => r.methods.includes(m) && r.path.test(path));
 }
 
 /** Khi bắt đổi mật khẩu, chỉ cho vài route. */
@@ -250,6 +313,14 @@ function requireRole(req: FastifyRequest, reply: FastifyReply, min: WorkspaceRol
 /** `{ "<channelId>": "all" | "assigned" }` từ body — giá trị lạ bị bỏ qua ở lớp DB. */
 function scopesOf(v: unknown): Record<string, unknown> {
   return v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : {};
+}
+
+/** Phạm vi agent của vai trò Vận hành từ body; giá trị lạ bị bỏ qua. */
+function scopePatch(b: { agentScope?: unknown; canEditAgents?: unknown }): { agentScope?: "all" | "selected"; canEditAgents?: boolean } {
+  return {
+    ...(b.agentScope === "all" || b.agentScope === "selected" ? { agentScope: b.agentScope } : {}),
+    ...(typeof b.canEditAgents === "boolean" ? { canEditAgents: b.canEditAgents } : {}),
+  };
 }
 
 function isRole(v: unknown): v is WorkspaceRole {
@@ -335,6 +406,10 @@ export function registerAuthRoutes(app: FastifyInstance, deps: AuthRouteDeps): v
       roleLabel: ROLE_LABELS[ctx.role],
       authKind: auth?.kind ?? "apikey",
       mustChangePassword: auth?.mustChangePassword ?? false,
+      // Giao diện ẩn/hiện nút theo đây; máy chủ vẫn tự kiểm ở từng route
+      agentScope: isAgentScoped(ctx) ? "selected" : "all",
+      agentIds: ctx.agentIds ?? null,
+      canEditAgents: canEditSomeAgents(ctx),
     };
   });
 
@@ -370,6 +445,12 @@ export function registerAuthRoutes(app: FastifyInstance, deps: AuthRouteDeps): v
 
   // ===== Quản trị người dùng (ws_admin) =====
 
+  /** Quy trình đang đứng tên một người (khóa/gỡ người đó thì quy trình dừng chạy). */
+  const ownedWorkflows = async (req: FastifyRequest, userId: string) =>
+    (await listWorkflowOwners(db, req.authCtx))
+      .filter((w) => w.ownerUserId === userId)
+      .map((w) => ({ id: w.id, name: w.name, enabled: w.enabled }));
+
   app.get("/v1/users", async (req, reply) => {
     if (!requireRole(req, reply, "ws_admin")) return;
     const [users, agents, channels, zaloMembers] = await Promise.all([
@@ -402,6 +483,8 @@ export function registerAuthRoutes(app: FastifyInstance, deps: AuthRouteDeps): v
       zaloChannelIds?: unknown;
       inboxScopes?: unknown;
       mustChangePassword?: unknown;
+      agentScope?: unknown;
+      canEditAgents?: unknown;
     };
     if (!validEmail(b.email)) return reply.code(400).send({ error: "Email không hợp lệ" });
     const password = typeof b.password === "string" ? b.password : "";
@@ -423,14 +506,16 @@ export function registerAuthRoutes(app: FastifyInstance, deps: AuthRouteDeps): v
       return reply.code(409).send({ error: (err as Error).message });
     }
     const agentIds = Array.isArray(b.agentIds) ? b.agentIds.filter((x): x is string => typeof x === "string") : [];
-    if (role === "member" && agentIds.length) {
+    const scope = role === "operator" ? scopePatch(b) : {};
+    await updateMemberAgentScope(db, req.authCtx, created.id, scope);
+    if ((role === "member" || scope.agentScope === "selected") && agentIds.length) {
       await setUserAgentGrants(db, req.authCtx, created.id, agentIds);
     }
     const zaloIds = Array.isArray(b.zaloChannelIds) ? b.zaloChannelIds.filter((x): x is string => typeof x === "string") : [];
     if (role === "member" && zaloIds.length) {
       await setUserInboxChannels(db, req.authCtx, created.id, zaloIds, scopesOf(b.inboxScopes));
     }
-    await recordAudit(db, req.authCtx, "user.create", { userId: created.id, email: b.email, role });
+    await recordAudit(db, req.authCtx, "user.create", { userId: created.id, email: b.email, role, ...scope });
     return reply.code(201).send({ id: created.id, reusedExisting: created.reusedExisting });
   });
 
@@ -440,7 +525,7 @@ export function registerAuthRoutes(app: FastifyInstance, deps: AuthRouteDeps): v
     if (!(await isWorkspaceMember(db, req.authCtx, id))) {
       return reply.code(404).send({ error: "Người dùng không thuộc workspace" });
     }
-    const b = (req.body ?? {}) as { name?: unknown; role?: unknown; isActive?: unknown; agentIds?: unknown; zaloChannelIds?: unknown; inboxScopes?: unknown };
+    const b = (req.body ?? {}) as { name?: unknown; role?: unknown; isActive?: unknown; agentIds?: unknown; zaloChannelIds?: unknown; inboxScopes?: unknown; agentScope?: unknown; canEditAgents?: unknown };
     const self = id === req.authCtx.userId;
     if (b.role !== undefined) {
       if (!isRole(b.role)) return reply.code(400).send({ error: "Role không hợp lệ" });
@@ -455,6 +540,8 @@ export function registerAuthRoutes(app: FastifyInstance, deps: AuthRouteDeps): v
       if (self && !b.isActive) return reply.code(400).send({ error: "Không thể tự khóa tài khoản của chính mình" });
       profile.isActive = b.isActive;
     }
+    const scope = scopePatch(b);
+    await updateMemberAgentScope(db, req.authCtx, id, scope);
     await updateUserProfile(db, id, profile);
     if (profile.isActive === false) await revokeAllWebSessions(db, id);
     if (Array.isArray(b.agentIds)) {
@@ -481,8 +568,11 @@ export function registerAuthRoutes(app: FastifyInstance, deps: AuthRouteDeps): v
       ...(b.role !== undefined ? { role: b.role } : {}),
       ...(profile.isActive !== undefined ? { isActive: profile.isActive } : {}),
       ...(Array.isArray(b.agentIds) ? { agentCount: b.agentIds.length } : {}),
+      ...scope,
     });
-    return { ok: true };
+    // Khóa / hạ vai trò người đang đứng tên quy trình → các quy trình đó sẽ dừng chạy: báo để chuyển chủ
+    const losing = profile.isActive === false || (isRole(b.role) && !hasRole(b.role, "operator"));
+    return { ok: true, ownedWorkflows: losing ? await ownedWorkflows(req, id) : [] };
   });
 
   app.post("/v1/users/:id/password", async (req, reply) => {
@@ -506,6 +596,7 @@ export function registerAuthRoutes(app: FastifyInstance, deps: AuthRouteDeps): v
     if (!requireRole(req, reply, "ws_admin")) return;
     const { id } = req.params as { id: string };
     if (id === req.authCtx.userId) return reply.code(400).send({ error: "Không thể xóa chính mình" });
+    const owned = await ownedWorkflows(req, id);
     const ok = await removeWorkspaceMember(db, req.authCtx, id);
     if (!ok) return reply.code(404).send({ error: "Người dùng không thuộc workspace" });
     await revokeAllWebSessions(db, id);
@@ -513,6 +604,6 @@ export function registerAuthRoutes(app: FastifyInstance, deps: AuthRouteDeps): v
     await setUserInboxChannels(db, req.authCtx, id, []);
     dropInboxSseForUser(id);
     await recordAudit(db, req.authCtx, "user.remove", { userId: id });
-    return { removed: true };
+    return { removed: true, ownedWorkflows: owned };
   });
 }

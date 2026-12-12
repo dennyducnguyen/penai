@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { and, desc, eq, sql } from "drizzle-orm";
 import type { WorkspaceContext } from "@penai/shared";
 import type { Db } from "./client.js";
+import { agentScopeSql } from "./agent-scope.js";
 import { withWorkspace } from "./context.js";
 import { memories, workspaceSemanticMemories } from "./schema.js";
 
@@ -231,7 +232,11 @@ export async function updateMemory(
   if (patch.pinned !== undefined) values.pinned = patch.pinned;
   if (!Object.keys(values).length) return null;
   const rows = await withWorkspace(db, ctx, (tx) =>
-    tx.update(memories).set(values).where(eq(memories.id, id)).returning(),
+    tx
+      .update(memories)
+      .set(values)
+      .where(and(eq(memories.id, id), agentScopeSql(ctx, sql`${memories.agentId}`)))
+      .returning(),
   );
   return rows[0] ?? null;
 }
@@ -242,7 +247,10 @@ export async function deleteMemory(
   id: string,
 ): Promise<boolean> {
   const rows = await withWorkspace(db, ctx, (tx) =>
-    tx.delete(memories).where(eq(memories.id, id)).returning({ id: memories.id }),
+    tx
+      .delete(memories)
+      .where(and(eq(memories.id, id), agentScopeSql(ctx, sql`${memories.agentId}`)))
+      .returning({ id: memories.id }),
   );
   return rows.length > 0;
 }
@@ -502,7 +510,7 @@ export async function deleteMemoryDocById(
 ): Promise<boolean> {
   return withWorkspace(db, ctx, async (tx) => {
     const res = await tx.execute(
-      sql`DELETE FROM memory_documents WHERE id = ${id} RETURNING id`,
+      sql`DELETE FROM memory_documents WHERE id = ${id} AND ${agentScopeSql(ctx, sql`agent_id`)} RETURNING id`,
     );
     return res.rows.length > 0;
   });
@@ -544,7 +552,7 @@ export async function getMemoryDocById(
   id: string,
 ): Promise<MemoryDocRow | null> {
   return withWorkspace(db, ctx, async (tx) => {
-    const res = await tx.execute(sql`SELECT * FROM memory_documents WHERE id = ${id}`);
+    const res = await tx.execute(sql`SELECT * FROM memory_documents WHERE id = ${id} AND ${agentScopeSql(ctx, sql`agent_id`)}`);
     const row = (res.rows as Array<Record<string, unknown>>)[0];
     return row ? mapDocRow(row) : null;
   });

@@ -9,6 +9,8 @@ import { z } from "zod";
 import { decryptSecret, encryptSecret, hasRole, logger, type WorkspaceContext, type WorkspaceRole } from "@penai/shared";
 import {
   consumeWorkflowNonce,
+  SecretNotWritableError,
+  isAgentScoped,
   deleteWorkspaceSecret,
   getWorkflowRun,
   getWorkflowVersion,
@@ -47,7 +49,11 @@ const SecretBody = z.object({
   workflowWritable: z.boolean().optional(),
   /** Hạn dùng (ISO) — null = bỏ hạn. */
   expiresAt: z.string().datetime({ offset: true }).nullable().optional(),
+  /** Thuộc agent nào (rỗng = chung của workspace). */
+  agentIds: z.array(z.string().uuid()).max(200).optional(),
 });
+
+const agentIdsOf = (v: unknown): string[] | undefined => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : undefined);
 
 function viaOf(req: FastifyRequest): WorkflowActor["via"] {
   return req.authInfo?.kind === "apikey" ? "api" : "dashboard";
@@ -65,10 +71,13 @@ function sendError(reply: FastifyReply, err: unknown) {
 }
 
 /** Bản đầy đủ của một quy trình cho Dashboard/API. */
-function present(svc: WorkflowService, row: WorkflowRow, role: WorkspaceRole, stats?: { total: number; failed: number; avgMs: number }) {
-  const wh = hasRole(role, "operator") ? svc.webhookInfo(row) : null;
+function present(svc: WorkflowService, row: WorkflowRow, ctx: WorkspaceContext, stats?: { total: number; failed: number; avgMs: number }) {
+  const canManage = svc.canManage(ctx, row);
+  const wh = canManage ? svc.webhookInfo(row) : null;
   return {
     ...svc.describeRow(row),
+    agentIds: row.agentIds.filter((a) => ctx.agentIds === undefined || ctx.agentIds.includes(a)),
+    canManage,
     ownerUserId: row.ownerUserId,
     createdVia: row.createdVia,
     lastChangeVia: row.lastChangeVia,
@@ -131,13 +140,20 @@ export function registerWorkflowRoutes(app: FastifyInstance, deps: { svc: Workfl
   app.get("/v1/workflows", async (req, reply) => {
     if (!need(req, reply, "viewer")) return;
     const rows = await listWorkflows(db, req.authCtx);
+    // Quy trình chưa gắn agent: gợi ý theo agent / kênh / bảng được nhắc tới (quản trị viên xác nhận)
+    const suggest = new Map<string, string[]>();
+    const loose = isAgentScoped(req.authCtx) || !hasRole(req.authCtx.role, "ws_admin") ? [] : rows.filter((r) => !r.agentIds.length);
+    if (loose.length) {
+      const refs = await svc.referencedAgents(req.authCtx, loose.map((r) => r.definition as unknown as WorkflowDefinition)).catch(() => []);
+      loose.forEach((r, i) => refs[i]?.length && suggest.set(r.id, refs[i]!));
+    }
     const stats = new Map((await workflowRunStats(db, req.authCtx, 7).catch(() => [])).map((s) => [s.workflowId, s]));
     return {
       workflows: rows.map((r) => {
-        const p = present(svc, r, req.authCtx.role, stats.get(r.id) ?? { total: 0, failed: 0, avgMs: 0 });
+        const p = present(svc, r, req.authCtx, stats.get(r.id) ?? { total: 0, failed: 0, avgMs: 0 });
         delete (p as { definition?: unknown }).definition;
         const def = r.definition as unknown as WorkflowDefinition;
-        return { ...p, stepCount: JSON.stringify(def.steps ?? []).split('"id"').length - 1 };
+        return { ...p, ...(suggest.has(r.id) ? { suggestedAgentIds: suggest.get(r.id) } : {}), stepCount: JSON.stringify(def.steps ?? []).split('"id"').length - 1 };
       }),
       running: svc.runningCount,
       enabled: svc.cfg.enabled,
@@ -166,7 +182,8 @@ export function registerWorkflowRoutes(app: FastifyInstance, deps: { svc: Workfl
 
   app.post("/v1/workflows", async (req, reply) => {
     if (!need(req, reply, "operator")) return;
-    const body = (req.body ?? {}) as { definition?: unknown; template?: string; enabled?: boolean; slug?: string; note?: string };
+    const body = (req.body ?? {}) as { definition?: unknown; template?: string; enabled?: boolean; slug?: string; note?: string; agentIds?: string[] };
+    const agentIds = agentIdsOf(body.agentIds);
     let def = body.definition;
     let via = viaOf(req);
     if (body.template) {
@@ -181,9 +198,9 @@ export function registerWorkflowRoutes(app: FastifyInstance, deps: { svc: Workfl
         { ...actor(req), via },
         def,
         // Mẫu tạo ra ở trạng thái tắt — tên kênh/agent trong mẫu là giả định
-        { enabled: body.template ? false : (body.enabled ?? true), ...(body.slug ? { slug: body.slug } : {}), ...(body.note ? { note: body.note } : {}) },
+        { enabled: body.template ? false : (body.enabled ?? true), ...(agentIds ? { agentIds } : {}), ...(body.slug ? { slug: body.slug } : {}), ...(body.note ? { note: body.note } : {}) },
       );
-      return reply.code(201).send({ workflow: present(svc, row, req.authCtx.role), warnings });
+      return reply.code(201).send({ workflow: present(svc, row, req.authCtx), warnings });
     } catch (err) {
       return sendError(reply, err);
     }
@@ -197,7 +214,7 @@ export function registerWorkflowRoutes(app: FastifyInstance, deps: { svc: Workfl
       const last = await lastRunStepOutputs(db, req.authCtx, row.id).catch(() => null);
       const lastSteps: Record<string, { status: string; output: unknown; error: string | null; durationMs: number }> = {};
       for (const s of last?.steps ?? []) lastSteps[s.stepId] = { status: s.status, output: s.output, error: s.error, durationMs: s.durationMs };
-      return { workflow: present(svc, row, req.authCtx.role), lastRun: last ? { runId: last.runId, steps: lastSteps } : null };
+      return { workflow: present(svc, row, req.authCtx), lastRun: last ? { runId: last.runId, steps: lastSteps } : null };
     } catch (err) {
       return sendError(reply, err);
     }
@@ -216,14 +233,16 @@ export function registerWorkflowRoutes(app: FastifyInstance, deps: { svc: Workfl
 
   app.put("/v1/workflows/:id", async (req, reply) => {
     if (!need(req, reply, "operator")) return;
-    const body = (req.body ?? {}) as { definition?: unknown; note?: string; expectVersion?: number };
+    const body = (req.body ?? {}) as { definition?: unknown; note?: string; expectVersion?: number; agentIds?: string[] };
+    const agentIds = agentIdsOf(body.agentIds);
     try {
       const { row, warnings, diff } = await svc.update(actor(req), idOf(req), {
         definition: body.definition ?? req.body,
+        ...(agentIds ? { agentIds } : {}),
         ...(body.note ? { note: body.note } : {}),
         ...(typeof body.expectVersion === "number" ? { expectVersion: body.expectVersion } : {}),
       });
-      return { workflow: present(svc, row, req.authCtx.role), warnings, diff };
+      return { workflow: present(svc, row, req.authCtx), warnings, diff };
     } catch (err) {
       return sendError(reply, err);
     }
@@ -231,7 +250,7 @@ export function registerWorkflowRoutes(app: FastifyInstance, deps: { svc: Workfl
 
   app.patch("/v1/workflows/:id", async (req, reply) => {
     if (!need(req, reply, "operator")) return;
-    const body = (req.body ?? {}) as { enabled?: boolean; ownerUserId?: string; ops?: WorkflowOp[]; note?: string; expectVersion?: number };
+    const body = (req.body ?? {}) as { enabled?: boolean; ownerUserId?: string; ops?: WorkflowOp[]; note?: string; expectVersion?: number; agentIds?: string[] };
     try {
       const id = idOf(req);
       let row: WorkflowRow | null = null;
@@ -247,13 +266,15 @@ export function registerWorkflowRoutes(app: FastifyInstance, deps: { svc: Workfl
         warnings = r.warnings;
         diff = r.diff;
       }
+      const agentIds = agentIdsOf(body.agentIds);
+      if (agentIds) row = await svc.setAgents(actor(req), id, agentIds);
       if (typeof body.ownerUserId === "string") {
         if (!need(req, reply, "ws_admin")) return;
         row = await svc.setOwner(actor(req), id, body.ownerUserId);
       }
       if (typeof body.enabled === "boolean") row = await svc.setEnabled(actor(req), id, body.enabled);
-      if (!row) return reply.code(400).send({ error: "Không có gì để sửa — gửi enabled, ownerUserId hoặc ops" });
-      return { workflow: present(svc, row, req.authCtx.role), warnings, diff };
+      if (!row) return reply.code(400).send({ error: "Không có gì để sửa — gửi enabled, ownerUserId, agentIds hoặc ops" });
+      return { workflow: present(svc, row, req.authCtx), warnings, diff };
     } catch (err) {
       return sendError(reply, err);
     }
@@ -276,12 +297,14 @@ export function registerWorkflowRoutes(app: FastifyInstance, deps: { svc: Workfl
     if (!parsed.success) return reply.code(400).send({ error: parsed.error.issues.map((i) => i.message).join("; ") });
     const b = parsed.data;
     try {
-      let row = await svc.mustGet(req.authCtx, idOf(req));
+      let row = await svc.mustManage(req.authCtx, idOf(req));
       if (test && b.definition !== undefined) {
         // Chạy thử bản nháp chưa lưu trên trang dựng
         const v = await svc.validate(req.authCtx, b.definition);
         if (!v.ok) throw new WorkflowError(`Bản nháp chưa hợp lệ:\n${formatIssues(v.errors)}`, 400, v.errors, v.warnings);
         row = { ...row, definition: v.definition as unknown as Record<string, unknown>, name: v.definition.name };
+        // Bản nháp của người bị giới hạn chạy bằng quyền của chính họ, không phải của người đứng tên
+        if (isAgentScoped(req.authCtx)) row = { ...row, ownerUserId: req.authCtx.userId };
       }
       const label = req.authInfo?.kind === "apikey" ? "khóa API" : "Dashboard";
       const started = await svc.start(req.authCtx, row, {
@@ -330,7 +353,7 @@ export function registerWorkflowRoutes(app: FastifyInstance, deps: { svc: Workfl
     if (!need(req, reply, "viewer")) return;
     const { runId } = req.params as { runId: string };
     const run = await getWorkflowRun(db, req.authCtx, runId);
-    if (!run || (run.workflowId !== idOf(req) && !(await svc.mustGet(req.authCtx, idOf(req)).then((w) => w.id === run.workflowId).catch(() => false)))) {
+    if (!run || !(await svc.mustGet(req.authCtx, idOf(req)).then((w) => w.id === run.workflowId).catch(() => false))) {
       return reply.code(404).send({ error: "Không có lần chạy này" });
     }
     return { run, steps: await listWorkflowRunSteps(db, req.authCtx, runId) };
@@ -339,7 +362,14 @@ export function registerWorkflowRoutes(app: FastifyInstance, deps: { svc: Workfl
   app.post("/v1/workflows/:id/runs/:runId/cancel", async (req, reply) => {
     if (!need(req, reply, "operator")) return;
     const { runId } = req.params as { runId: string };
-    return { cancelled: svc.cancel(runId) };
+    try {
+      const row = await svc.mustManage(req.authCtx, idOf(req));
+      const run = await getWorkflowRun(db, req.authCtx, runId);
+      if (run?.workflowId !== row.id) return reply.code(404).send({ error: "Không có lần chạy này" });
+      return { cancelled: svc.cancel(runId) };
+    } catch (err) {
+      return sendError(reply, err);
+    }
   });
 
   // ---------------- phiên bản ----------------
@@ -370,7 +400,7 @@ export function registerWorkflowRoutes(app: FastifyInstance, deps: { svc: Workfl
     if (!need(req, reply, "operator")) return;
     try {
       const { row, warnings, diff } = await svc.restore(actor(req), idOf(req), Number((req.params as { version: string }).version));
-      return { workflow: present(svc, row, req.authCtx.role), warnings, diff };
+      return { workflow: present(svc, row, req.authCtx), warnings, diff };
     } catch (err) {
       return sendError(reply, err);
     }
@@ -380,7 +410,7 @@ export function registerWorkflowRoutes(app: FastifyInstance, deps: { svc: Workfl
     if (!need(req, reply, "operator")) return;
     try {
       const row = await svc.rotateWebhook(actor(req), idOf(req));
-      return { workflow: present(svc, row, req.authCtx.role) };
+      return { workflow: present(svc, row, req.authCtx) };
     } catch (err) {
       return sendError(reply, err);
     }
@@ -414,11 +444,13 @@ export function registerWorkflowRoutes(app: FastifyInstance, deps: { svc: Workfl
         ...(p.data.note !== undefined ? { note: p.data.note } : {}),
         ...(p.data.workflowWritable !== undefined ? { workflowWritable: p.data.workflowWritable } : {}),
         ...(p.data.expiresAt !== undefined ? { expiresAt: p.data.expiresAt ? new Date(p.data.expiresAt) : null } : {}),
+        ...(p.data.agentIds !== undefined ? { agentIds: p.data.agentIds } : {}),
         via: viaOf(req),
       });
       await recordAudit(db, req.authCtx, "secret.upsert", { name: s.name });
       return { secret: s };
     } catch (err) {
+      if (err instanceof SecretNotWritableError) return reply.code(409).send({ error: err.message });
       return reply.code(400).send({ error: (err as Error).message });
     }
   });
@@ -426,7 +458,13 @@ export function registerWorkflowRoutes(app: FastifyInstance, deps: { svc: Workfl
   app.delete("/v1/secrets/:name", async (req, reply) => {
     if (!need(req, reply, "operator")) return;
     const name = (req.params as { name: string }).name;
-    const ok = await deleteWorkspaceSecret(db, req.authCtx, name);
+    let ok: boolean;
+    try {
+      ok = await deleteWorkspaceSecret(db, req.authCtx, name);
+    } catch (err) {
+      if (err instanceof SecretNotWritableError) return reply.code(403).send({ error: err.message });
+      throw err;
+    }
     if (ok) await recordAudit(db, req.authCtx, "secret.delete", { name });
     return ok ? { ok: true } : reply.code(404).send({ error: "Không có khóa này" });
   });

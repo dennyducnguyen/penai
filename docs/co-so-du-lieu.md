@@ -22,6 +22,8 @@ Token / refresh token **không** lưu ở CSDL — dùng **🔑 Khóa bí mật*
 | operator, ws_admin | Đọc, ghi, tạo/sửa/xóa bảng |
 | member, khách qua Zalo/Telegram | Không truy cập trực tiếp. Muốn cho khách tra cứu: làm quy trình có bước db, bật "Cho chạy từ chat" |
 
+**Bảng thuộc agent** (từ 1.26.0): Quản trị gắn bảng với agent ở tab **Cấu trúc** (hoặc `PUT /v1/db/tables/:table/agents {"agentIds":[…]}`). Người Vận hành bị giới hạn theo agent chỉ thấy bảng có agent của họ, và chỉ ghi được bảng chỉ thuộc agent của họ; câu SQL đụng bảng khác bị từ chối. Bảng họ tạo tự gắn vào agent của họ.
+
 Bước db trong quy trình chạy bằng quyền **người sở hữu quy trình**. Khóa API theo vai trò của khóa. MCP: `db:read` chỉ đọc, `db:write` (tài khoản operator trở lên) được ghi + đổi cấu trúc.
 
 **Lệnh phá dữ liệu** — `DROP`, `TRUNCATE`, `DELETE`/`UPDATE` không có `WHERE`, xóa cột — bị từ chối (HTTP 409) trừ khi gửi kèm `confirm: true`. Agent phải hỏi người dùng trước.

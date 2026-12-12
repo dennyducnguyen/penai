@@ -63,6 +63,14 @@ import {
   listMemoriesForUserKey,
   getPersonRelated,
   type DbHandle,
+  AGENT_SCOPE_DENIED,
+  agentInScope,
+  anyAgentInScope,
+  canEditAgent,
+  canEditSomeAgents,
+  isAgentScoped,
+  listSkillGrantMap,
+  ownsAllAgents,
 } from "@penai/db";
 import {
   createCronJob,
@@ -280,6 +288,7 @@ import {
   registerAuthRoutes,
   resolveRequestAuth,
   type ResolvedAuth,
+  scopedOperatorAllowed,
 } from "./web-auth.js";
 import { registerLibraryRoutes } from "./library.js";
 import { handleSessionList, hasHistoryQuery, registerSessionHistoryRoutes } from "./session-history.js";
@@ -441,7 +450,7 @@ const CreateAgentBody = z.object({
   systemPrompt: z.string().default(""),
   provider: z.string().min(1),
   model: z.string().min(1),
-  maxIterations: z.number().int().min(1).max(50).optional(),
+  maxIterations: z.number().int().min(1).max(100).optional(),
   workspaceMemoryEnabled: z.boolean().optional(),
 });
 
@@ -531,7 +540,7 @@ const UpdateAgentBody = z.object({
   systemPrompt: z.string().optional(),
   provider: z.string().min(1).optional(),
   model: z.string().min(1).optional(),
-  maxIterations: z.number().int().min(1).max(50).optional(),
+  maxIterations: z.number().int().min(1).max(100).optional(),
   providerFallback: FallbackSchema.optional(),
   disabledTools: z.array(z.string()).optional(),
   thinkingLevel: z.enum(["off", "minimal", "low", "medium", "high"]).optional(),
@@ -739,6 +748,10 @@ export function buildApp(deps: AppDeps): FastifyInstance {
     if (req.authCtx.role === "member" && !memberAllowed(req.method, path)) {
       return reply.code(403).send({ error: "Tài khoản của bạn chỉ được dùng trang Chat" });
     }
+    // Vận hành "Chỉ agent được chọn": cũng fail-closed — route chưa khai báo thì chặn
+    if (isAgentScoped(req.authCtx) && !scopedOperatorAllowed(req.method, path)) {
+      return reply.code(403).send({ error: "Tài khoản của bạn chỉ được quản trị các agent được giao" });
+    }
   });
 
   function requireRole(
@@ -751,6 +764,21 @@ export function buildApp(deps: AppDeps): FastifyInstance {
       return false;
     }
     return true;
+  }
+
+  /** Được sửa agent này: quản trị viên, hoặc Vận hành có quyền sửa và agent trong phạm vi. */
+  function requireAgentEdit(req: FastifyRequest, reply: FastifyReply, agentId: string): boolean {
+    if (canEditAgent(req.authCtx, agentId)) return true;
+    void reply.code(403).send({
+      error: agentInScope(req.authCtx, agentId) ? "Tài khoản của bạn chưa được bật quyền sửa cấu hình agent" : AGENT_SCOPE_DENIED,
+    });
+    return false;
+  }
+  /** Được sửa ít nhất agent trong phạm vi (agent cụ thể kiểm sau). */
+  function requireSomeAgentEdit(req: FastifyRequest, reply: FastifyReply): boolean {
+    if (canEditSomeAgents(req.authCtx)) return true;
+    void reply.code(403).send({ error: "Cần quyền quản trị, hoặc vai trò Vận hành được bật «Được sửa cấu hình agent»" });
+    return false;
   }
 
   /** Được chat: operator trở lên HOẶC member (agent được gán kiểm ở tầng repo). */
@@ -1180,7 +1208,7 @@ export function buildApp(deps: AppDeps): FastifyInstance {
   });
 
   app.patch("/v1/agents/:id", async (req, reply) => {
-    if (!requireRole(req, reply, "ws_admin")) return;
+    if (!requireSomeAgentEdit(req, reply)) return;
     const { id } = req.params as { id: string };
     const parsed = UpdateAgentBody.safeParse(req.body);
     if (!parsed.success) {
@@ -1189,7 +1217,21 @@ export function buildApp(deps: AppDeps): FastifyInstance {
     if (parsed.data.browserProfileId && !(await getBrowserProfile(db, req.authCtx, parsed.data.browserProfileId))) {
       return reply.code(400).send({ error: "Hồ sơ trình duyệt không tồn tại" });
     }
-    const before = parsed.data.libraryWritable === undefined ? null : await getAgentById(db, req.authCtx, id);
+    const current = await getAgentById(db, req.authCtx, id);
+    if (!current) return reply.code(404).send({ error: "Agent không tồn tại" });
+    if (!requireAgentEdit(req, reply, id)) return;
+    if (!hasRole(req.authCtx.role, "ws_admin")) {
+      // Tool và hồ sơ trình duyệt là quyền ra ngoài của agent → chỉ quản trị viên đổi
+      const sameTools =
+        parsed.data.disabledTools === undefined ||
+        JSON.stringify([...parsed.data.disabledTools].sort()) === JSON.stringify([...((current.disabledTools as string[] | null) ?? [])].sort());
+      const sameBrowser =
+        parsed.data.browserProfileId === undefined || (parsed.data.browserProfileId ?? null) === (current.browserProfileId ?? null);
+      if (!sameTools || !sameBrowser) {
+        return reply.code(403).send({ error: "Bật/tắt tool và hồ sơ trình duyệt của agent cần quyền quản trị" });
+      }
+    }
+    const before = parsed.data.libraryWritable === undefined ? null : current;
     const agent = await updateAgent(db, req.authCtx, id, parsed.data);
     if (!agent) return reply.code(404).send({ error: "Agent không tồn tại" });
     // Ai đổi gì, lúc nào (26/09/2026: đổi Thinking làm agent lỗi mà không tra lại được).
@@ -2705,7 +2747,7 @@ export function buildApp(deps: AppDeps): FastifyInstance {
   });
 
   app.post("/v1/cron", async (req, reply) => {
-    if (!requireRole(req, reply, "ws_admin")) return;
+    if (!requireSomeAgentEdit(req, reply)) return;
     const parsed = CreateCronBody.safeParse(req.body);
     if (!parsed.success) return reply.code(400).send({ error: zodMessage(parsed.error) });
     const body = parsed.data;
@@ -2727,6 +2769,7 @@ export function buildApp(deps: AppDeps): FastifyInstance {
     }
     const agent = await getAgentByKey(db, req.authCtx, body.agentKey);
     if (!agent) return reply.code(404).send({ error: "Agent không tồn tại" });
+    if (!requireAgentEdit(req, reply, agent.id)) return;
     const job = await createCronJob(db, req.authCtx, {
       agentId: agent.id,
       name: body.name,
@@ -2741,7 +2784,7 @@ export function buildApp(deps: AppDeps): FastifyInstance {
   });
 
   app.patch("/v1/cron/:id", async (req, reply) => {
-    if (!requireRole(req, reply, "ws_admin")) return;
+    if (!requireSomeAgentEdit(req, reply)) return;
     const { id } = req.params as { id: string };
     const parsed = UpdateCronBody.safeParse(req.body ?? {});
     if (!parsed.success) return reply.code(400).send({ error: zodMessage(parsed.error) });
@@ -2799,15 +2842,17 @@ export function buildApp(deps: AppDeps): FastifyInstance {
   });
 
   app.delete("/v1/cron/:id", async (req, reply) => {
-    if (!requireRole(req, reply, "ws_admin")) return;
+    if (!requireSomeAgentEdit(req, reply)) return;
     const { id } = req.params as { id: string };
-    const ok = await deleteCronJob(db, req.authCtx, id);
+    // getCronJob đã lọc theo phạm vi agent
+    const ok = (await getCronJob(db, req.authCtx, id)) ? await deleteCronJob(db, req.authCtx, id) : false;
     if (!ok) return reply.code(404).send({ error: "Cron job không tồn tại" });
     return { deleted: true };
   });
 
   app.get("/v1/cron/:id/runs", async (req) => {
     const { id } = req.params as { id: string };
+    if (!(await getCronJob(db, req.authCtx, id))) return { runs: [] };
     return { runs: await listCronRuns(db, req.authCtx, id) };
   });
 
@@ -3572,21 +3617,75 @@ export function buildApp(deps: AppDeps): FastifyInstance {
     );
   }
 
+  /**
+   * Quyền trên một skill theo phạm vi agent:
+   *  - thấy: skill chung của workspace, hoặc được cấp cho agent của mình;
+   *  - sửa: có quyền sửa agent VÀ skill chỉ dùng cho agent của mình (không đụng agent người khác).
+   */
+  const skillRights = (ctx: WorkspaceContext, s: { visibility: string }, agentIds: string[]) => ({
+    view: !isAgentScoped(ctx) || s.visibility === "workspace" || anyAgentInScope(ctx, agentIds),
+    manage:
+      canEditSomeAgents(ctx) && (!isAgentScoped(ctx) || (s.visibility === "granted" && ownsAllAgents(ctx, agentIds))),
+  });
+  /** Tải skill + kiểm quyền; không đạt → đã trả lỗi, trả null. */
+  const loadSkill = async (req: FastifyRequest, reply: FastifyReply, id: string, need: "view" | "manage") => {
+    const s = await getSkillById(db, req.authCtx, id);
+    const agentIds = s ? ((await listSkillGrantMap(db, req.authCtx)).get(id) ?? []) : [];
+    const rights = s ? skillRights(req.authCtx, s, agentIds) : { view: false, manage: false };
+    if (!s || !rights.view) {
+      void reply.code(404).send({ error: "Skill không tồn tại" });
+      return null;
+    }
+    if (need === "manage" && !rights.manage) {
+      void reply.code(403).send({
+        error: canEditSomeAgents(req.authCtx)
+          ? "Skill này dùng chung với agent ngoài phạm vi của bạn — chỉ xem. Bấm «Tạo bản riêng» để có bản sửa được."
+          : "Cần quyền quản trị, hoặc vai trò Vận hành được bật «Được sửa cấu hình agent»",
+      });
+      return null;
+    }
+    return { skill: s, agentIds };
+  };
+  /** Người bị giới hạn tạo skill: bắt buộc gán cho agent của mình. Trả null nếu đã báo lỗi. */
+  const newSkillAgents = (req: FastifyRequest, reply: FastifyReply, raw: unknown): string[] | null => {
+    const ids = Array.isArray(raw) ? [...new Set(raw.map(String))] : [];
+    if (isAgentScoped(req.authCtx) && !ids.length) {
+      void reply.code(400).send({ error: "Chọn agent sẽ dùng skill này" });
+      return null;
+    }
+    if (ids.some((a) => !canEditAgent(req.authCtx, a))) {
+      void reply.code(403).send({ error: AGENT_SCOPE_DENIED });
+      return null;
+    }
+    return ids;
+  };
+  const grantNewSkill = async (ctx: WorkspaceContext, skillId: string, agentIds: string[]) => {
+    for (const a of agentIds) await grantSkillToAgent(db, ctx, skillId, a, { canManage: true, grantedBy: ctx.userId });
+  };
+
   app.get("/v1/skills", async (req) => {
-    const rows = await listSkills(db, req.authCtx);
+    const grants = await listSkillGrantMap(db, req.authCtx);
+    const rows = (await listSkills(db, req.authCtx)).filter((s) => skillRights(req.authCtx, s, grants.get(s.id) ?? []).view);
     // kèm số file để bảng hiển thị — nhẹ vì chỉ đếm
     const counts = new Map<string, number>();
     for (const s of rows) {
       counts.set(s.id, (await listSkillFiles(db, req.authCtx, s.id)).length);
     }
     return {
-      skills: rows.map((s) => ({ ...s, fileCount: counts.get(s.id) ?? 0 })),
+      skills: rows.map((s) => ({
+        ...s,
+        fileCount: counts.get(s.id) ?? 0,
+        canManage: skillRights(req.authCtx, s, grants.get(s.id) ?? []).manage,
+        agentIds: (grants.get(s.id) ?? []).filter((a) => agentInScope(req.authCtx, a)),
+      })),
     };
   });
   app.post("/v1/skills", async (req, reply) => {
-    if (!requireRole(req, reply, "ws_admin")) return;
-    const b = req.body as { slug?: string; name?: string; description?: string; content?: string };
+    if (!requireSomeAgentEdit(req, reply)) return;
+    const b = req.body as { slug?: string; name?: string; description?: string; content?: string; agentIds?: unknown };
     if (!b.content) return reply.code(400).send({ error: "Thiếu content" });
+    const forAgents = newSkillAgents(req, reply, b.agentIds);
+    if (!forAgents) return;
     // Dán nguyên SKILL.md có frontmatter thì tự lấy name/description/slug/tags
     const fm = parseSkillFrontmatter(b.content);
     const name = b.name?.trim() || fm.fields.name || "";
@@ -3598,13 +3697,18 @@ export function buildApp(deps: AppDeps): FastifyInstance {
           "Thiếu slug/name/description — điền vào form hoặc thêm frontmatter (--- name: ... description: ... ---) ở đầu nội dung",
       });
     }
+    if (await getSkillBySlug(db, req.authCtx, slug)) {
+      return reply.code(409).send({ error: `Đã có skill slug "${slug}" — đặt slug khác` });
+    }
     const s = await createSkill(db, req.authCtx, {
+      ...(forAgents.length ? { visibility: "granted" as const } : {}),
       slug,
       name,
       description,
       // giữ nguyên nội dung gốc (kể cả frontmatter) để không mất thông tin
       content: b.content,
     });
+    await grantNewSkill(req.authCtx, s.id, forAgents);
     await rematerializeSkill(req.authCtx, s.id);
     return reply.code(201).send({ skill: s, parsedTags: fm.tags });
   });
@@ -3612,8 +3716,8 @@ export function buildApp(deps: AppDeps): FastifyInstance {
   // Nạp skill từ file ZIP (SKILL.md + scripts/ + references/). Trùng slug = ghi đè
   // có snapshot phiên bản cũ để khôi phục được.
   app.post("/v1/skills/import", { bodyLimit: UPLOAD_BODY_MAX_BYTES }, async (req, reply) => {
-    if (!requireRole(req, reply, "ws_admin")) return;
-    const b = req.body as { zipBase64?: string; slug?: string };
+    if (!requireSomeAgentEdit(req, reply)) return;
+    const b = req.body as { zipBase64?: string; slug?: string; agentIds?: unknown };
     if (!b.zipBase64) return reply.code(400).send({ error: "Thiếu zipBase64" });
     let payload;
     try {
@@ -3631,7 +3735,13 @@ export function buildApp(deps: AppDeps): FastifyInstance {
     const existing = await getSkillBySlug(db, req.authCtx, slug);
     let skillId: string;
     let version = 1;
+    const forAgents = existing ? [] : newSkillAgents(req, reply, b.agentIds);
+    if (!forAgents) return;
     if (existing) {
+      const grants = (await listSkillGrantMap(db, req.authCtx)).get(existing.id) ?? [];
+      if (!skillRights(req.authCtx, existing, grants).manage) {
+        return reply.code(409).send({ error: `Đã có skill slug "${slug}" mà bạn không được sửa — đổi slug trong SKILL.md` });
+      }
       await snapshotSkill(db, req.authCtx, existing.id, "trước khi ghi đè bằng ZIP");
       await updateSkill(db, req.authCtx, existing.id, {
         name,
@@ -3647,8 +3757,10 @@ export function buildApp(deps: AppDeps): FastifyInstance {
         name,
         description,
         content: payload.skillMd,
+        ...(forAgents.length ? { visibility: "granted" as const } : {}),
       });
       await replaceSkillFiles(db, req.authCtx, s.id, payload.files);
+      await grantNewSkill(req.authCtx, s.id, forAgents);
       skillId = s.id;
     }
     await rematerializeSkill(req.authCtx, skillId);
@@ -3662,8 +3774,9 @@ export function buildApp(deps: AppDeps): FastifyInstance {
   // Tải skill về dạng ZIP (chia sẻ giữa các phòng ban / backup tay)
   app.get("/v1/skills/:id/export", async (req, reply) => {
     const { id } = req.params as { id: string };
-    const s = await getSkillById(db, req.authCtx, id);
-    if (!s) return reply.code(404).send({ error: "Skill không tồn tại" });
+    const got = await loadSkill(req, reply, id, "view");
+    if (!got) return;
+    const s = got.skill;
     const files = await listSkillFiles(db, req.authCtx, id);
     const zip = buildSkillZip(
       s.content,
@@ -3677,14 +3790,13 @@ export function buildApp(deps: AppDeps): FastifyInstance {
 
   app.get("/v1/skills/:id", async (req, reply) => {
     const { id } = req.params as { id: string };
-    const rows = await listSkills(db, req.authCtx);
-    const s = rows.find((x) => x.id === id);
-    if (!s) return reply.code(404).send({ error: "Skill không tồn tại" });
-    return { skill: s };
+    const got = await loadSkill(req, reply, id, "view");
+    if (!got) return;
+    return { skill: { ...got.skill, canManage: skillRights(req.authCtx, got.skill, got.agentIds).manage } };
   });
 
   app.patch("/v1/skills/:id", async (req, reply) => {
-    if (!requireRole(req, reply, "ws_admin")) return;
+    if (!(await loadSkill(req, reply, (req.params as { id: string }).id, "manage"))) return;
     const { id } = req.params as { id: string };
     const b = req.body as { name?: string; description?: string; content?: string };
     // Snapshot bản cũ trước khi sửa — xem lại/khôi phục được trong tab Phiên bản
@@ -3696,7 +3808,7 @@ export function buildApp(deps: AppDeps): FastifyInstance {
     return { skill: { ...s, version } };
   });
   app.delete("/v1/skills/:id", async (req, reply) => {
-    if (!requireRole(req, reply, "ws_admin")) return;
+    if (!(await loadSkill(req, reply, (req.params as { id: string }).id, "manage"))) return;
     const { id } = req.params as { id: string };
     const s = await getSkillById(db, req.authCtx, id);
     const ok = await deleteSkill(db, req.authCtx, id);
@@ -3707,6 +3819,7 @@ export function buildApp(deps: AppDeps): FastifyInstance {
 
   // ---- File kèm skill (scripts/, references/) ----
   app.get("/v1/skills/:id/files", async (req, reply) => {
+    if (!(await loadSkill(req, reply, (req.params as { id: string }).id, "view"))) return;
     const { id } = req.params as { id: string };
     if (!(await getSkillById(db, req.authCtx, id))) {
       return reply.code(404).send({ error: "Skill không tồn tại" });
@@ -3717,6 +3830,7 @@ export function buildApp(deps: AppDeps): FastifyInstance {
     };
   });
   app.get("/v1/skills/:id/files/content", async (req, reply) => {
+    if (!(await loadSkill(req, reply, (req.params as { id: string }).id, "view"))) return;
     const { id } = req.params as { id: string };
     const q = req.query as { path?: string };
     if (!q.path) return reply.code(400).send({ error: "Thiếu path" });
@@ -3726,7 +3840,7 @@ export function buildApp(deps: AppDeps): FastifyInstance {
     return { path: f.path, contentB64: f.contentB64, sizeBytes: f.sizeBytes };
   });
   app.put("/v1/skills/:id/files", async (req, reply) => {
-    if (!requireRole(req, reply, "ws_admin")) return;
+    if (!(await loadSkill(req, reply, (req.params as { id: string }).id, "manage"))) return;
     const { id } = req.params as { id: string };
     const b = req.body as { path?: string; content?: string; contentB64?: string };
     const safe = b.path ? sanitizeSkillPath(b.path) : null;
@@ -3748,7 +3862,7 @@ export function buildApp(deps: AppDeps): FastifyInstance {
     return { saved: true, path: safe, version };
   });
   app.delete("/v1/skills/:id/files", async (req, reply) => {
-    if (!requireRole(req, reply, "ws_admin")) return;
+    if (!(await loadSkill(req, reply, (req.params as { id: string }).id, "manage"))) return;
     const { id } = req.params as { id: string };
     const q = req.query as { path?: string };
     if (!q.path) return reply.code(400).send({ error: "Thiếu path" });
@@ -3761,15 +3875,17 @@ export function buildApp(deps: AppDeps): FastifyInstance {
   });
 
   // ---- Phiên bản skill ----
-  app.get("/v1/skills/:id/versions", async (req) => {
+  app.get("/v1/skills/:id/versions", async (req, reply) => {
+    if (!(await loadSkill(req, reply, (req.params as { id: string }).id, "view"))) return;
     const { id } = req.params as { id: string };
     return { versions: await listSkillVersions(db, req.authCtx, id) };
   });
   app.post("/v1/skills/versions/:versionId/restore", async (req, reply) => {
-    if (!requireRole(req, reply, "ws_admin")) return;
+    if (!requireSomeAgentEdit(req, reply)) return;
     const { versionId } = req.params as { versionId: string };
     const v = await getSkillVersion(db, req.authCtx, versionId);
     if (!v) return reply.code(404).send({ error: "Phiên bản không tồn tại" });
+    if (!(await loadSkill(req, reply, v.skillId, "manage"))) return;
     // Chụp bản hiện tại rồi mới đắp bản cũ lên — không mất gì cả
     await snapshotSkill(db, req.authCtx, v.skillId, `trước khi khôi phục v${v.version}`);
     await updateSkill(db, req.authCtx, v.skillId, {
@@ -3787,14 +3903,16 @@ export function buildApp(deps: AppDeps): FastifyInstance {
   });
 
   // ---- Danh sách agent kèm cờ granted với 1 skill (dialog Phân quyền) ----
-  app.get("/v1/skills/:id/agents", async (req) => {
+  app.get("/v1/skills/:id/agents", async (req, reply) => {
     const { id } = req.params as { id: string };
-    return { agents: await listAgentsWithSkillGrant(db, req.authCtx, id) };
+    if (!(await loadSkill(req, reply, id, "view"))) return;
+    const all = await listAgentsWithSkillGrant(db, req.authCtx, id);
+    return { agents: all.filter((a) => agentInScope(req.authCtx, a.agentId)) };
   });
 
   // Bật/tắt skill
   app.post("/v1/skills/:id/toggle", async (req, reply) => {
-    if (!requireRole(req, reply, "ws_admin")) return;
+    if (!(await loadSkill(req, reply, (req.params as { id: string }).id, "manage"))) return;
     const { id } = req.params as { id: string };
     const b = req.body as { enabled?: boolean };
     if (typeof b?.enabled !== "boolean") {
@@ -3807,7 +3925,8 @@ export function buildApp(deps: AppDeps): FastifyInstance {
 
   // Phạm vi skill: workspace (mọi agent) | granted (chỉ agent được cấp)
   app.post("/v1/skills/:id/visibility", async (req, reply) => {
-    if (!requireRole(req, reply, "ws_admin")) return;
+    if (!requireSomeAgentEdit(req, reply)) return;
+    if (isAgentScoped(req.authCtx)) return reply.code(403).send({ error: "Đổi phạm vi skill ra mọi agent cần quyền quản trị" });
     const { id } = req.params as { id: string };
     const b = req.body as { visibility?: string };
     if (b?.visibility !== "workspace" && b?.visibility !== "granted") {
@@ -3820,10 +3939,17 @@ export function buildApp(deps: AppDeps): FastifyInstance {
 
   // Grant / revoke skill cho agent (bảng skill_agent_grants)
   app.post("/v1/skills/:id/grants/agent", async (req, reply) => {
-    if (!requireRole(req, reply, "ws_admin")) return;
+    if (!requireSomeAgentEdit(req, reply)) return;
     const { id } = req.params as { id: string };
     const b = req.body as { agentId?: string; canManage?: boolean };
     if (!b?.agentId) return reply.code(400).send({ error: "Thiếu agentId" });
+    const got = await loadSkill(req, reply, id, "view");
+    if (!got) return;
+    if (!requireAgentEdit(req, reply, b.agentId)) return;
+    // Cho agent tự sửa skill = sửa skill → chỉ khi chính mình sửa được skill đó
+    if (b.canManage && !skillRights(req.authCtx, got.skill, got.agentIds).manage) {
+      return reply.code(403).send({ error: "Skill dùng chung với agent ngoài phạm vi của bạn — không bật được quyền Quản lý" });
+    }
     await grantSkillToAgent(db, req.authCtx, id, b.agentId, {
       ...(typeof b.canManage === "boolean" ? { canManage: b.canManage } : {}),
       grantedBy: req.authCtx.userId,
@@ -3832,16 +3958,56 @@ export function buildApp(deps: AppDeps): FastifyInstance {
   });
 
   app.delete("/v1/skills/:id/grants/agent/:agentId", async (req, reply) => {
-    if (!requireRole(req, reply, "ws_admin")) return;
+    if (!requireSomeAgentEdit(req, reply)) return;
     const { id, agentId } = req.params as { id: string; agentId: string };
+    const got = await loadSkill(req, reply, id, "view");
+    if (!got) return;
+    if (!requireAgentEdit(req, reply, agentId)) return;
+    // Bỏ agent cuối cùng thì skill riêng không còn ai thấy — hãy tắt hoặc xóa skill
+    if (isAgentScoped(req.authCtx) && got.skill.visibility === "granted" && got.agentIds.every((a) => a === agentId)) {
+      return reply.code(409).send({ error: "Đây là agent duy nhất dùng skill này — muốn bỏ thì tắt hoặc xóa skill" });
+    }
     const ok = await revokeSkillFromAgent(db, req.authCtx, id, agentId);
     return { revoked: ok };
   });
 
-  // Danh sách skill kèm cờ granted cho 1 agent — cho tab Skills của agent
-  app.get("/v1/agents/:id/skills", async (req) => {
+  // Tạo bản riêng của một skill dùng chung cho đúng một agent (sửa không ảnh hưởng agent khác)
+  app.post("/v1/skills/:id/clone", async (req, reply) => {
+    if (!requireSomeAgentEdit(req, reply)) return;
     const { id } = req.params as { id: string };
-    const rows = await listSkillsWithGrantStatus(db, req.authCtx, id);
+    const agentId = String((req.body as { agentId?: unknown } | null)?.agentId ?? "");
+    const got = await loadSkill(req, reply, id, "view");
+    if (!got) return;
+    const agent = /^[0-9a-f-]{36}$/i.test(agentId) ? await getAgentById(db, req.authCtx, agentId) : null;
+    if (!agent) return reply.code(404).send({ error: "Agent không tồn tại" });
+    if (!requireAgentEdit(req, reply, agent.id)) return;
+    const base = slugify(`${got.skill.slug}-${agent.key}`);
+    let slug = base;
+    for (let i = 2; await getSkillBySlug(db, req.authCtx, slug); i++) slug = `${base}-${i}`;
+    const files = await listSkillFiles(db, req.authCtx, id);
+    const s = await createSkill(db, req.authCtx, {
+      slug,
+      name: `${got.skill.name} (${agent.name})`,
+      description: got.skill.description,
+      content: got.skill.content,
+      visibility: "granted",
+    });
+    await replaceSkillFiles(db, req.authCtx, s.id, files.map((f) => ({ path: f.path, contentB64: f.contentB64 })));
+    await grantNewSkill(req.authCtx, s.id, [agent.id]);
+    // Bản gốc đang cấp riêng cho agent → bỏ để agent không thấy hai bản giống nhau
+    const replaced = got.skill.visibility === "granted" && got.agentIds.includes(agent.id);
+    if (replaced) await revokeSkillFromAgent(db, req.authCtx, id, agent.id);
+    await rematerializeSkill(req.authCtx, s.id);
+    await recordAudit(db, req.authCtx, "skill.clone", { from: got.skill.slug, slug, agentKey: agent.key });
+    return reply.code(201).send({ skill: s, replaced });
+  });
+
+  // Danh sách skill kèm cờ granted cho 1 agent — cho tab Skills của agent
+  app.get("/v1/agents/:id/skills", async (req, reply) => {
+    const { id } = req.params as { id: string };
+    if (!(await getAgentById(db, req.authCtx, id))) return reply.code(404).send({ error: "Agent không tồn tại" });
+    const grants = await listSkillGrantMap(db, req.authCtx);
+    const rows = (await listSkillsWithGrantStatus(db, req.authCtx, id)).filter((s) => skillRights(req.authCtx, s, grants.get(s.id) ?? []).view);
     return {
       skills: rows.map((s) => ({
         id: s.id,
@@ -3851,6 +4017,7 @@ export function buildApp(deps: AppDeps): FastifyInstance {
         enabled: s.enabled,
         visibility: s.visibility,
         granted: s.granted,
+        canManage: skillRights(req.authCtx, s, grants.get(s.id) ?? []).manage,
       })),
     };
   });
@@ -3961,7 +4128,7 @@ export function buildApp(deps: AppDeps): FastifyInstance {
     if (!requireRole(req, reply, "ws_admin")) return;
     const b = req.body as {
       name?: string; transport?: "stdio" | "sse" | "http" | "internal";
-      command?: string; args?: string[]; url?: string; env?: string;
+      command?: string; args?: string[]; url?: string; env?: string; description?: string;
     };
     if (!b.name || !b.transport) return reply.code(400).send({ error: "Thiếu name/transport" });
     if (!["stdio", "sse", "http", "internal"].includes(b.transport)) return reply.code(400).send({ error: "transport không hợp lệ" });
@@ -3982,6 +4149,7 @@ export function buildApp(deps: AppDeps): FastifyInstance {
       ...(b.args ? { args: b.args } : {}),
       ...(b.url ? { url: b.url } : {}),
       ...(b.env ? { envEncrypted: encryptSecret(b.env) } : {}),
+      ...(typeof b.description === "string" ? { description: b.description.trim().slice(0, 500) } : {}),
     });
     // Kết nối ngay, không bắt restart
     let status: unknown = null;
@@ -4062,6 +4230,19 @@ export function buildApp(deps: AppDeps): FastifyInstance {
     }
     return { server: { id: s.id, name: s.name }, status };
   });
+  // Mô tả "dùng để làm gì" + tool ghim (luôn nạp sẵn khi agent có nhiều tool MCP).
+  // Không đổi kết nối nên áp dụng ngay, cả cho kết nối nội bộ «PenAI Kênh».
+  app.put("/v1/mcp/:id/hints", async (req, reply) => {
+    if (!requireRole(req, reply, "ws_admin")) return;
+    const { id } = req.params as { id: string };
+    const b = (req.body ?? {}) as { description?: unknown; pinnedTools?: unknown };
+    const s = await updateMcpServer(db, req.authCtx, id, {
+      ...(typeof b.description === "string" ? { description: b.description.trim().slice(0, 500) } : {}),
+      ...(Array.isArray(b.pinnedTools) ? { pinnedTools: [...new Set(b.pinnedTools.map(String))].slice(0, 100) } : {}),
+    });
+    if (!s) return reply.code(404).send({ error: "MCP server không tồn tại" });
+    return { ok: true, description: s.description, pinnedTools: s.pinnedTools };
+  });
   app.delete("/v1/mcp/:id", async (req, reply) => {
     if (!requireRole(req, reply, "ws_admin")) return;
     const { id } = req.params as { id: string };
@@ -4122,8 +4303,9 @@ export function buildApp(deps: AppDeps): FastifyInstance {
   });
 
   // Danh sách MCP server kèm cờ granted cho 1 agent — cho dialog cấu hình agent
-  app.get("/v1/agents/:id/mcp", async (req) => {
+  app.get("/v1/agents/:id/mcp", async (req, reply) => {
     const { id } = req.params as { id: string };
+    if (!(await getAgentById(db, req.authCtx, id))) return reply.code(404).send({ error: "Agent không tồn tại" });
     const rows = await listMcpWithGrantStatus(db, req.authCtx, id);
     return {
       servers: rows.map((s) => ({
@@ -4399,7 +4581,7 @@ export function buildApp(deps: AppDeps): FastifyInstance {
 
   // Dọn ghi nhớ episodic cũ, ít quan trọng, chưa ghim
   app.post("/v1/agents/:key/memories/prune", async (req, reply) => {
-    if (!requireRole(req, reply, "ws_admin")) return;
+    if (!requireSomeAgentEdit(req, reply)) return;
     const { key } = req.params as { key: string };
     const agent = await getAgentByKey(db, req.authCtx, key);
     if (!agent) return reply.code(404).send({ error: "Agent không tồn tại" });

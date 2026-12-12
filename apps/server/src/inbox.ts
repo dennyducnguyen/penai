@@ -54,6 +54,7 @@ import {
   type InboxMessageRow,
   type InboxScope,
   type InboxThread,
+  isAgentScoped,
 } from "@penai/db";
 import {
   isPersonalChannel,
@@ -850,7 +851,7 @@ export function registerInboxRoutes(app: FastifyInstance, deps: { db: Db; dataDi
     const client: SseClient = {
       workspaceId: req.authCtx.workspaceId,
       userId: req.authCtx.userId,
-      channelIds: hasRole(req.authCtx.role, "operator") ? null : new Set(scopes.keys()),
+      channelIds: hasRole(req.authCtx.role, "operator") && !isAgentScoped(req.authCtx) ? null : new Set(scopes.keys()),
       restricted: new Set([...scopes].filter(([, sc]) => sc === "assigned").map(([id]) => id)),
       write: (chunk) => raw.write(chunk),
       close: () => raw.end(),
@@ -1129,7 +1130,7 @@ export function registerInboxRoutes(app: FastifyInstance, deps: { db: Db; dataDi
     if (!p || !abs.startsWith(ws + sep)) return reply.code(400).send({ error: "Đường dẫn không hợp lệ" });
     // Nhân viên (member): chỉ tải được file gắn với một tin nhắn của kênh này — và nếu bị giới hạn
     // thì tin đó phải thuộc hội thoại được giao. (Operator trở lên vốn xem được file của workspace.)
-    if (req.authCtx.role === "member") {
+    if (req.authCtx.role === "member" || isAgentScoped(req.authCtx)) {
       const threads = await inboxThreadsOfFile(db, req.authCtx, channelId, abs);
       let ok = threads.length > 0 && scope === "all";
       for (const t of scope === "assigned" ? threads : []) {
