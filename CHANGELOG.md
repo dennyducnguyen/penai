@@ -4,6 +4,12 @@
 (tăng số LỚN khi có thay đổi phải làm thêm bước thủ công lúc nâng cấp; số VỪA khi thêm tính năng;
 số NHỎ khi sửa lỗi).
 
+## 1.27.1 — 2026-12-13
+
+- Sửa lỗi kết nối ngẫu nhiên tới Telegram và các dịch vụ ở xa: bot khởi động mất vài phút, gửi tin có lúc lỗi. Nguyên nhân là thời gian chờ nối mặc định của Node.js quá ngắn (0,25 giây).
+
+Cập nhật: `sudo penai update`. Không có migration.
+
 ## 1.27.0 — 2026-12-13
 
 **Lấy lịch sử chat để AI phân tích**
