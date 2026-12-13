@@ -1,3 +1,4 @@
+import { setDefaultAutoSelectFamilyAttemptTimeout } from "node:net";
 import { loadConfig, watchConfig, logger } from "@penai/shared";
 import { createDb, saveMcpOauth } from "@penai/db";
 import { createProviderRegistry } from "@penai/providers";
@@ -14,6 +15,10 @@ import { syncAllSkillsToDisk } from "./skills-fs.js";
 import { shutdownBrowser } from "./browser-runtime.js";
 import { getWorkflowService } from "./workflow-service.js";
 import { getWsdbService } from "./wsdb-service.js";
+
+// Node chỉ chờ 250ms cho mỗi địa chỉ khi tên miền có cả IPv4 lẫn IPv6. Máy chủ ở Việt Nam nối tới Telegram
+// mất ~290ms nên hay bị bỏ dở: bot khởi động lâu, gửi tin lỗi ngẫu nhiên.
+setDefaultAutoSelectFamilyAttemptTimeout(3000);
 
 try {
   process.loadEnvFile(".env");
