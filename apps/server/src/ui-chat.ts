@@ -243,7 +243,7 @@ export const CHAT_UI = String.raw`
           } else if (msg.role === "assistant" && c.text) {
             var sb = splitBotText(c.text);
             if (sb.files.length) { var fd = el("div", { "class": "files" }); fd.innerHTML = sb.files.map(fileCard).join(""); frag.appendChild(fd); }
-            else if (sb.text) { var bd = mkMsg("bot", sb.text); addActs(bd, sb.text); frag.appendChild(bd); }
+            else if (sb.text) { var bd = mkMsg("bot", sb.text); addActs(bd, sb.text, msg.seq, (j.feedback || {})[msg.seq]); frag.appendChild(bd); }
           }
         });
         log.appendChild(frag);
@@ -256,11 +256,34 @@ export const CHAT_UI = String.raw`
     // ----- tin nhắn -----
     function mkMsg(kind, text) { var d = el("div", { "class": "msg " + kind }); if (kind === "bot") d.innerHTML = md(splitBotText(text).text); else d.textContent = text; return d; }
     function showMsg(kind, text) { var e = log.querySelector(".cx-empty"); if (e) e.remove(); var d = mkMsg(kind, text); log.appendChild(d); toBottom(kind === "user"); return d; }
-    function addActs(d, text) {
+    function addActs(d, text, seq, rated) {
       var a = el("div", { "class": "cx-acts" });
       var cp = el("button", { type: "button", title: "Sao chép" }, "⧉ Sao chép");
       cp.onclick = function () { copyText(text); toast("Đã sao chép"); };
-      a.appendChild(cp); d.appendChild(a);
+      a.appendChild(cp);
+      var sid = C.sessionId, btns = {};
+      // Tin vừa trả lời chưa biết số thứ tự → tìm lại trong phiên theo nội dung
+      function findSeq() {
+        if (seq) return Promise.resolve(seq);
+        return api("/v1/sessions/" + sid + "/messages").then(function (j) {
+          var l = j.messages || [];
+          for (var i = l.length - 1; i >= 0; i--) if (l[i].role === "assistant" && (l[i].content || {}).text && splitBotText(l[i].content.text).text === text) return (seq = l[i].seq);
+          throw new Error("Chưa tìm thấy câu trả lời này — tải lại trang rồi thử lại");
+        });
+      }
+      function mark() { ["up", "down"].forEach(function (k) { btns[k].style.opacity = !rated || rated === k ? "1" : ".35"; btns[k].setAttribute("aria-pressed", rated === k ? "true" : "false"); }); }
+      [["up", "👍", "Câu trả lời tốt"], ["down", "👎", "Câu trả lời chưa tốt"]].forEach(function (x) {
+        var b = btns[x[0]] = el("button", { type: "button", title: x[2], "aria-label": x[2] }, x[1]);
+        b.onclick = function () {
+          var next = rated === x[0] ? null : x[0], note = "";
+          if (next === "down") { note = prompt("Chưa tốt ở điểm nào? (có thể để trống)", ""); if (note === null) return; }
+          findSeq().then(function (n) { return api("/v1/sessions/" + sid + "/feedback", { method: "POST", body: { seq: n, rating: next, note: note } }); })
+            .then(function () { rated = next; mark(); toast(next ? "Đã ghi nhận" : "Đã bỏ đánh giá"); })
+            .catch(function (e) { toast(e.message, true); });
+        };
+        a.appendChild(b);
+      });
+      mark(); d.appendChild(a);
     }
 
     // ----- file đính kèm chờ gửi -----

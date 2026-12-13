@@ -61,6 +61,8 @@ export interface ResolvedAuth {
   kind: AuthKind;
   /** id của api_keys — chỉ với kind=apikey (dùng cho policy/usage API 0025). */
   apiKeyId?: string;
+  /** Khóa "Chỉ đọc lịch sử" (0042) */
+  historyOnly?: boolean;
   /** chỉ với kind=web */
   webSessionId?: string;
   webToken?: string;
@@ -127,7 +129,13 @@ export async function resolveRequestAuth(db: Db, req: FastifyRequest): Promise<A
       auth: {
         kind: "apikey",
         apiKeyId: auth.id,
-        ctx: { workspaceId: auth.workspaceId, userId: auth.userId, role: auth.role },
+        ...(auth.scope === "history" ? { historyOnly: true } : {}),
+        ctx: {
+          workspaceId: auth.workspaceId,
+          userId: auth.userId,
+          role: auth.role,
+          ...(auth.agentIds ? { agentIds: auth.agentIds } : {}),
+        },
       },
     };
   }
@@ -182,6 +190,7 @@ const MEMBER_ALLOW: Array<{ methods: string[]; path: RegExp }> = [
   { methods: ["GET"], path: /^\/v1\/agents$/ },
   { methods: ["GET", "POST"], path: /^\/v1\/sessions$/ },
   { methods: ["GET"], path: /^\/v1\/sessions\/[^/]+\/messages$/ },
+  { methods: ["POST"], path: /^\/v1\/sessions\/[^/]+\/feedback$/ },
   { methods: ["DELETE"], path: /^\/v1\/sessions\/[^/]+$/ },
   { methods: ["POST"], path: /^\/v1\/chat$/ },
   { methods: ["GET"], path: /^\/v1\/chat\/files$/ },
@@ -227,7 +236,8 @@ const SCOPED_ALLOW: Array<{ methods: string[]; path: RegExp }> = [
   { methods: ["GET", "POST", "PUT", "PATCH", "DELETE"], path: /^\/v1\/skills(\/.*)?$/ },
   // Chat, phiên, kênh đang gắn agent của mình, contact, Inbox
   { methods: ["GET", "POST"], path: /^\/v1\/sessions$/ },
-  { methods: ["GET"], path: /^\/v1\/sessions\/(export|[^/]+\/messages)$/ },
+  { methods: ["GET"], path: /^\/v1\/sessions\/(export|review|[^/]+\/messages)$/ },
+  { methods: ["POST"], path: new RegExp(`^/v1/sessions/${ID}/feedback$`) },
   { methods: ["PATCH", "DELETE"], path: new RegExp(`^/v1/sessions/${ID}$`) },
   { methods: ["POST"], path: new RegExp(`^/v1/sessions/${ID}/consolidate$`) },
   { methods: ["POST"], path: /^\/v1\/chat$/ },
@@ -253,6 +263,19 @@ const SCOPED_ALLOW: Array<{ methods: string[]; path: RegExp }> = [
 export function scopedOperatorAllowed(method: string, path: string): boolean {
   const m = method.toUpperCase() === "HEAD" ? "GET" : method.toUpperCase();
   return SCOPED_ALLOW.some((r) => r.methods.includes(m) && r.path.test(path));
+}
+
+/** Khóa API "Chỉ đọc lịch sử": đọc chat, kênh, agent và skill — không gửi, không sửa gì. */
+const HISTORY_KEY_ALLOW: RegExp[] = [
+  /^\/v1\/sessions(\/(export|review|[^/]+\/messages))?$/,
+  /^\/v1\/(?:zalo-)?inbox\/(export|channels)$/,
+  new RegExp(`^/v1/(?:zalo-)?inbox/${ID}/threads(/[^/]+/messages)?$`),
+  /^\/v1\/(channels|agents)$/,
+  new RegExp(`^/v1/skills(/${ID}(/files(/content)?)?)?$`),
+];
+
+export function historyKeyAllowed(method: string, path: string): boolean {
+  return (method === "GET" || method === "HEAD") && HISTORY_KEY_ALLOW.some((r) => r.test(path));
 }
 
 /** Khi bắt đổi mật khẩu, chỉ cho vài route. */

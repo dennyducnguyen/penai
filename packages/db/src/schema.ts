@@ -109,6 +109,10 @@ export const apiKeys = pgTable("api_keys", {
     .defaultNow(),
   expiresAt: timestamp("expires_at", { withTimezone: true }),
   revokedAt: timestamp("revoked_at", { withTimezone: true }),
+  /** full = theo vai trò; history = chỉ đọc lịch sử chat, agent, skill (0042) */
+  scope: text("scope").notNull().default("full"),
+  /** NULL = mọi agent */
+  agentIds: uuid("agent_ids").array(),
 });
 
 export const agents = pgTable(
@@ -182,6 +186,9 @@ export const sessions = pgTable("sessions", {
   title: text("title"),
   /** Người tạo phiên qua web (0024). NULL = API key / kênh chat / phiên cũ. */
   ownerUserId: uuid("owner_user_id").references(() => users.id),
+  /** Kênh chat của phiên (0042). NULL = web / API / lịch. */
+  channelId: uuid("channel_id"),
+  chatKey: text("chat_key"),
   createdAt: timestamp("created_at", { withTimezone: true })
     .notNull()
     .defaultNow(),

@@ -4,6 +4,21 @@
 (tăng số LỚN khi có thay đổi phải làm thêm bước thủ công lúc nâng cấp; số VỪA khi thêm tính năng;
 số NHỎ khi sửa lỗi).
 
+## 1.27.0 — 2026-12-13
+
+**Lấy lịch sử chat để AI phân tích**
+
+- **API mới `GET /v1/inbox/export`**: lấy tin nhắn của một hay nhiều kênh (Zalo cá nhân, WhatsApp, Facebook, Instagram) trong khoảng ngày, gom theo hội thoại, ghi rõ tin của khách, AI hay nhân viên. JSON hoặc Markdown.
+- **API mới `GET /v1/sessions/review`**: tìm chỗ agent có thể trả lời chưa tốt — bị 👎, nhân viên phải trả lời thay, người dùng chê hoặc hỏi lại, agent nói không biết, công cụ lỗi — để cải thiện skill.
+- `GET /v1/sessions` và `/v1/sessions/export` lọc thêm theo kênh (`channel`).
+- **Khóa API «Chỉ đọc lịch sử chat»** cho phần mềm / AI phân tích, và chọn được khóa dùng cho agent nào.
+- **Công cụ MCP** `chat_history_export`, `agent_sessions_export`, `agent_sessions_review`: hỏi thẳng Claude, ChatGPT hoặc agent PenAI "tuần này khách hỏi gì nhiều nhất". Quyền đọc lịch sử chat với agent phải tick riêng.
+- **Mẫu quy trình "Phân tích chat hằng tuần"**: tự tổng hợp câu hỏi hay gặp và đề xuất sửa skill, gửi báo cáo vào kênh bạn chọn.
+- Trang Chat có nút **👍 / 👎** dưới mỗi câu trả lời.
+- Sửa lỗi: khách gõ `/new` hoặc `/reset` thì phiên cũ mất thông tin kênh, bị ghi là "Dashboard / API".
+
+Hướng dẫn: [docs/lich-su-chat.md](docs/lich-su-chat.md). Cập nhật: `sudo penai update`. Có migration 0042 (chỉ thêm cột, bảng và chỉ mục). Khóa API đang dùng giữ nguyên quyền.
+
 ## 1.26.0 — 2026-12-13
 
 **Vận hành theo agent được chọn**

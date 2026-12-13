@@ -10,6 +10,10 @@ export interface ApiKeyAuth {
   role: WorkspaceRole;
   expiresAt: Date | null;
   revokedAt: Date | null;
+  /** history = chỉ đọc lịch sử chat, agent, skill (0042) */
+  scope: "full" | "history";
+  /** null = mọi agent */
+  agentIds: string[] | null;
 }
 
 /**
@@ -24,7 +28,7 @@ export async function authenticateApiKey(
   if (!rawKey.startsWith("psk_")) return null;
   const hash = sha256hex(rawKey);
   const res = await db.execute(
-    sql`SELECT id, user_id, workspace_id, role, expires_at, revoked_at FROM auth_lookup_api_key_v2(${hash})`,
+    sql`SELECT id, user_id, workspace_id, role, expires_at, revoked_at, scope, agent_ids FROM auth_lookup_api_key_v3(${hash})`,
   );
   const row = res.rows[0] as
     | {
@@ -34,6 +38,8 @@ export async function authenticateApiKey(
         role: WorkspaceRole;
         expires_at: string | Date | null;
         revoked_at: string | Date | null;
+        scope: string;
+        agent_ids: string[] | null;
       }
     | undefined;
   if (!row) return null;
@@ -44,6 +50,8 @@ export async function authenticateApiKey(
     role: row.role,
     expiresAt: row.expires_at ? new Date(row.expires_at) : null,
     revokedAt: row.revoked_at ? new Date(row.revoked_at) : null,
+    scope: row.scope === "history" ? "history" : "full",
+    agentIds: row.agent_ids,
   };
   if (auth.revokedAt) return null;
   if (auth.expiresAt && auth.expiresAt.getTime() < Date.now()) return null;

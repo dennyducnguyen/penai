@@ -10,7 +10,7 @@ import { apiKeys, auditLog, sessions } from "./schema.js";
 export async function createApiKey(
   db: Db,
   ctx: WorkspaceContext,
-  input: { name: string; role: WorkspaceRole; expiresAt?: Date },
+  input: { name: string; role: WorkspaceRole; expiresAt?: Date; scope?: "full" | "history"; agentIds?: string[] | null },
 ): Promise<{ id: string; apiKey: string }> {
   const raw = generateApiKey();
   const rows = await withWorkspace(db, ctx, (tx) =>
@@ -24,6 +24,8 @@ export async function createApiKey(
         role: input.role,
         name: input.name,
         expiresAt: input.expiresAt ?? null,
+        scope: input.scope ?? "full",
+        agentIds: input.agentIds ?? null,
       })
       .returning({ id: apiKeys.id }),
   );
@@ -38,6 +40,8 @@ export async function listApiKeys(db: Db, ctx: WorkspaceContext) {
         name: apiKeys.name,
         keyPrefix: apiKeys.keyPrefix,
         role: apiKeys.role,
+        scope: apiKeys.scope,
+        agentIds: apiKeys.agentIds,
         createdAt: apiKeys.createdAt,
         expiresAt: apiKeys.expiresAt,
         revokedAt: apiKeys.revokedAt,

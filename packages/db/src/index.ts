@@ -4,6 +4,7 @@ export * from "./agent-scope.js";
 export * from "./schema.js";
 export * from "./repos.js";
 export * from "./session-history-repo.js";
+export * from "./chat-history-repo.js";
 export * from "./channels-repo.js";
 export * from "./contacts-repo.js";
 export * from "./cron-repo.js";
