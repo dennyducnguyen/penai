@@ -63,16 +63,16 @@ beforeAll(async () => {
 
   // Phiên Zalo, sau đó khách gõ /new
   const ctx = { workspaceId: fx.wsA, userId: fx.wsA, role: "operator" as const };
-  oldSession = (await createSession(dbh, ctx, { agentId: fx.agentA, title: "zalo_personal:Lan" })).id;
-  await mapChannelSession(dbh, ctx, zalo, "direct:2001", oldSession);
+  oldSession = (await createSession(dbh.db, ctx, { agentId: fx.agentA, title: "zalo_personal:Lan" })).id;
+  await mapChannelSession(dbh.db, ctx, zalo, "direct:2001", oldSession);
   const t = (s: number) => `2026-11-30T18:00:${String(s).padStart(2, "0")}Z`;
   await say(oldSession, 1, "user", { kind: "text", text: "gói cơ bản giá bao nhiêu tiền một tháng" }, t(0));
   await say(oldSession, 2, "assistant", { kind: "assistant", text: "Dạ em chưa có thông tin giá.", toolCalls: [] }, t(5));
   await say(oldSession, 3, "user", { kind: "text", text: "giá gói cơ bản bao nhiêu tiền một tháng vậy" }, t(10));
   await say(oldSession, 4, "assistant", { kind: "assistant", text: "Dạ 500k.", toolCalls: [] }, t(15));
-  const fresh = await createSession(dbh, ctx, { agentId: fx.agentA, title: "zalo_personal:Lan" });
-  await mapChannelSession(dbh, ctx, zalo, "direct:2001", fresh.id);
-  await createSession(dbh, ctx, { agentId: fx.agentA, title: "web" });
+  const fresh = await createSession(dbh.db, ctx, { agentId: fx.agentA, title: "zalo_personal:Lan" });
+  await mapChannelSession(dbh.db, ctx, zalo, "direct:2001", fresh.id);
+  await createSession(dbh.db, ctx, { agentId: fx.agentA, title: "web" });
 });
 
 afterAll(async () => {
