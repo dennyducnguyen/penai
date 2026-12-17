@@ -1,0 +1,13 @@
+# Nhận yêu cầu kiểm tra / cập nhật từ Dashboard → Nâng cấp ({{INSTANCE}}).
+# Tạo bởi lệnh penai (deploy/templates/dashboard-update.path) — đừng sửa tay.
+# Ứng dụng chỉ tạo file yêu cầu rỗng; việc cập nhật do dịch vụ root bên dưới làm.
+[Unit]
+Description=Yêu cầu cập nhật PenAI từ Dashboard ({{INSTANCE}})
+
+[Path]
+PathExists={{DATA_HOME}}/.penai-update-check
+PathExists={{DATA_HOME}}/.penai-update-run
+Unit={{INSTANCE}}-dashboard-update.service
+
+[Install]
+WantedBy=paths.target

@@ -32,7 +32,9 @@ jobs:
         run: |
           bash -n deploy/install.sh
           bash -n deploy/penai
-          shellcheck -S warning deploy/install.sh deploy/penai deploy/browser-autosetup.sh
+          bash -n deploy/update-autosetup.sh
+          node --check deploy/update-info.mjs
+          shellcheck -S warning deploy/install.sh deploy/penai deploy/browser-autosetup.sh deploy/update-autosetup.sh
 
   test:
     runs-on: ubuntu-24.04

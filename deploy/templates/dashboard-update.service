@@ -1,0 +1,12 @@
+# Kiểm tra bản mới / cập nhật PenAI ({{INSTANCE}}) khi Dashboard yêu cầu.
+# Tạo bởi lệnh penai (deploy/templates/dashboard-update.service) — đừng sửa tay.
+# Chạy đúng một lệnh cố định của bản đang chạy; kết quả ở /var/log/{{INSTANCE}}/update-*.json
+[Unit]
+Description=Kiểm tra / cập nhật PenAI theo yêu cầu từ Dashboard ({{INSTANCE}})
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/bin/bash {{APP_DIR}}/deploy/penai --instance {{INSTANCE}} dashboard-request
+TimeoutStartSec=3h

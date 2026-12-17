@@ -17,6 +17,12 @@ Environment=PATH={{NODE_BIN}}:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:
 Environment=PLAYWRIGHT_BROWSERS_PATH=/opt/penai-browsers
 # Chạy bằng root (+), chỉ kiểm tra rồi thoát ngay: thiếu Chromium thì bật việc cài chạy nền
 ExecStartPre=-+/bin/bash {{APP_DIR}}/deploy/browser-autosetup.sh {{INSTANCE}}
+# Dashboard → Nâng cấp: ứng dụng tạo file yêu cầu trong {{DATA_HOME}}, dịch vụ root
+# {{INSTANCE}}-dashboard-update làm việc và ghi kết quả vào /var/log/{{INSTANCE}} (chỉ đọc với ứng dụng).
+# Dòng ExecStartPre bổ sung phần này cho bản cài cũ (chạy bằng root, kiểm tra rồi thoát ngay).
+Environment=PENAI_UPDATE_REQUEST_DIR={{DATA_HOME}}
+Environment=PENAI_UPDATE_STATUS_DIR=/var/log/{{INSTANCE}}
+ExecStartPre=-+/bin/bash {{APP_DIR}}/deploy/update-autosetup.sh {{INSTANCE}}
 ExecStart={{NODE_BIN}}/node --import tsx apps/server/src/index.ts
 Restart=on-failure
 RestartSec=5

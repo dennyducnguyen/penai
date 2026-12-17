@@ -10,7 +10,7 @@
 # Máy cài nhiều bản PenAI: thêm --instance <tên> ngay sau chữ penai.
 set -Eeuo pipefail
 
-CLI_VERSION=1
+CLI_VERSION=2
 
 # ------------------------------------------------------------------ tiện ích
 if [[ -t 1 ]]; then C_RED=$'\e[31m'; C_GRN=$'\e[32m'; C_YEL=$'\e[33m'; C_CYN=$'\e[36m'; C_OFF=$'\e[0m'
@@ -60,7 +60,7 @@ load_conf() {
   CONF_FILE="/etc/$INSTANCE/penai-install.conf"
   REPO_URL=""; CHANNEL="stable"; DOMAIN=""; PUBLIC_URL=""; PORT="18800"; DB_NAME="penai"; DB_PORT="5432"
   APP_USER="$INSTANCE"; MEMORY_MAX=""; CLI_TOTAL="1"; NODE_DIR="/opt/node24"; PNPM_BIN="/opt/pnpm11/bin/pnpm"
-  REPO_SSH_KEY=""; TAG_RE=""
+  REPO_SSH_KEY=""; TAG_RE=""; DASHBOARD_UPDATE="1"
   local line key val
   while IFS= read -r line || [[ -n $line ]]; do
     [[ $line =~ ^[[:space:]]*(#|$) ]] && continue
@@ -68,7 +68,7 @@ load_conf() {
     key="${BASH_REMATCH[1]}"; val="${BASH_REMATCH[2]}"
     val="${val%\"}"; val="${val#\"}"
     case "$key" in
-      REPO_URL|CHANNEL|DOMAIN|PUBLIC_URL|PORT|DB_NAME|DB_PORT|APP_USER|MEMORY_MAX|CLI_TOTAL|NODE_DIR|PNPM_BIN|REPO_SSH_KEY|TAG_RE) printf -v "$key" '%s' "$val" ;;
+      REPO_URL|CHANNEL|DOMAIN|PUBLIC_URL|PORT|DB_NAME|DB_PORT|APP_USER|MEMORY_MAX|CLI_TOTAL|NODE_DIR|PNPM_BIN|REPO_SSH_KEY|TAG_RE|DASHBOARD_UPDATE) printf -v "$key" '%s' "$val" ;;
     esac
   done < "$CONF_FILE"
   BASE_DIR="/opt/$INSTANCE"; APP_DIR="$BASE_DIR/app"; RELEASES="$BASE_DIR/releases"; REPO_DIR="$BASE_DIR/repo.git"
@@ -217,6 +217,7 @@ Cách dùng: sudo penai [--instance <tên>] <lệnh> [tùy chọn]
   auto-update on|off [--channel stable|main] [--every 5min]
   set-repo <url> [--key <khóa-ssh>] [--tags <mẫu>]
                               Đổi kho mã nguồn (vd bản fork của bạn; kho riêng tư: khóa SSH chỉ đọc)
+  dashboard-update on|off     Cho/không cho Quản trị bấm cập nhật ở Dashboard → Nâng cấp (mặc định: on)
   version                     In phiên bản lệnh và ứng dụng
 EOF
 }
@@ -250,6 +251,9 @@ cmd_status() {
   fi
   echo "RAM            : $(free -m | awk '/^Mem:/{print $7" MB trống / "$2" MB"}')   Ổ đĩa trống: $(df -h "$BASE_DIR" | awk 'NR==2{print $4}')"
   if systemctl is-enabled "$SERVICE-autoupdate.timer" >/dev/null 2>&1; then echo "Tự cập nhật    : BẬT"; fi
+  if systemctl is-enabled "$SERVICE-dashboard-update.path" >/dev/null 2>&1; then
+    echo "Nâng cấp từ Dashboard: $([[ $DASHBOARD_UPDATE == 0 ]] && echo "TẮT (sudo penai dashboard-update on)" || echo "BẬT")"
+  fi
 }
 
 cmd_update() {
@@ -273,7 +277,7 @@ cmd_update() {
   load_conf
   [[ -n ${CHANNEL_ARG:-} ]] && CHANNEL="$CHANNEL_ARG"
   [[ $CHANNEL == stable || $CHANNEL == main ]] || die "Kênh cập nhật chỉ nhận stable hoặc main"
-  install -d -m 0755 "$RELEASES"; install -d -m 0750 "$LOG_DIR"
+  install -d -m 0755 "$RELEASES"; install -d -m 0750 -g "$APP_USER" "$LOG_DIR"
 
   exec 9>"/run/lock/$INSTANCE-penai.lock"
   flock -n 9 || die "Đang có một lệnh cập nhật khác chạy cho bản $INSTANCE"
@@ -296,6 +300,14 @@ cmd_update() {
     echo "Thay đổi:"; { git_repo log --no-merges --format='  • %s' "$cur_sha..$TARGET_SHA" | head -n 40; } || true
   fi
   confirm "Tiếp tục cập nhật?" || die "Đã hủy"
+
+  # Máy cài nhiều bản PenAI: mỗi lúc chỉ một bản cập nhật (cài thư viện, migration,
+  # khởi động lại đều nặng) — bản tới sau xếp hàng chờ.
+  exec 8>"/run/lock/penai-update-all.lock"
+  if ! flock -n 8; then
+    info "Máy đang cập nhật một bản PenAI khác — chờ xong rồi mới tới bản $INSTANCE"
+    flock -w 7200 8 || die "Chờ bản khác cập nhật quá 2 giờ — thử lại sau"
+  fi
 
   if [[ $backup == 1 && -n $cur ]]; then do_backup || die "Sao lưu thất bại — dừng cập nhật (thêm --no-backup nếu chắc chắn)"; fi
 
@@ -325,6 +337,7 @@ cmd_update() {
 
   info "Chuyển sang bản mới và khởi động lại"
   install_unit "$rel"
+  dashboard_setup "$rel" || warn "Chưa dựng được phần cập nhật từ Dashboard — sẽ tự thử lại khi dịch vụ khởi động"
   switch_to "$rel"
   systemctl restart "$SERVICE"
   if ! health_ok "$TARGET_SHA"; then
@@ -540,7 +553,7 @@ cmd_install_browser() {
   [[ -f $cli ]] || die "Bản đang chạy chưa hỗ trợ trình duyệt (thiếu playwright-core) — cập nhật PenAI trước: sudo penai update"
   ver="$("$NODE_BIN/node" -p 'require(process.argv[1]).version' "$pw/package.json" 2>/dev/null || echo "?")"
   status="$DATA_HOME/browser-setup.json"
-  install -d -m 0750 "$LOG_DIR"
+  install -d -m 0750 -g "$APP_USER" "$LOG_DIR"
   log="$LOG_DIR/browser-setup-$(date -u +%Y%m%dT%H%M%SZ).log"
   browser_status() { # browser_status <state> <thông báo>
     printf '{"state":"%s","message":"%s","playwright":"%s","at":"%s"}\n' "$1" "$2" "$ver" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$status"
@@ -636,6 +649,126 @@ APPARMOR
     health_ok || die "Sandbox đã cài nhưng dịch vụ không lên lại — xem: sudo penai logs"
   fi
   ok "Đã bật sandbox bubblewrap — từ giờ lệnh agent chạy được cách ly"
+}
+
+# ------------------------------------------------------------------ cập nhật từ Dashboard (menu Nâng cấp)
+# Ứng dụng chạy bằng user thường, không được chạy lệnh root. Nó chỉ tạo file yêu cầu
+# rỗng trong thư mục nhà của mình ($DATA_HOME/.penai-update-check / -run); đơn vị
+# systemd <bản-cài>-dashboard-update.path (root) thấy file thì chạy đúng một lệnh cố
+# định: penai dashboard-request. Kết quả ghi JSON vào $LOG_DIR (root ghi, nhóm của
+# user dịch vụ chỉ đọc) — ứng dụng không ghi được, nên không lừa root ghi file khác.
+write_status() { # write_status <tên file> — nội dung từ stdin, ghi nguyên tử, user dịch vụ đọc được
+  local tmp
+  tmp="$(mktemp "$LOG_DIR/.$1.XXXXXX")"
+  cat > "$tmp"
+  chown "root:$APP_USER" "$tmp"; chmod 0640 "$tmp"; mv -f "$tmp" "$LOG_DIR/$1"
+}
+
+dashboard_setup() { # dashboard_setup [thư mục bản mã] — dựng đơn vị systemd + file trạng thái sẵn sàng
+  local rel="${1:-}" changed=0 kind tmp unit
+  [[ -n $rel ]] || rel="$(current_release)"
+  [[ -f $rel/deploy/templates/dashboard-update.path ]] || return 0
+  exec 7>"/run/lock/$INSTANCE-dashboard-setup.lock"
+  flock -w 60 7 || return 0
+  install -d -m 0750 -g "$APP_USER" "$LOG_DIR"
+  chgrp "$APP_USER" "$LOG_DIR"; chmod 0750 "$LOG_DIR"
+  for kind in path service; do
+    unit="/etc/systemd/system/$SERVICE-dashboard-update.$kind"
+    tmp="$(mktemp)"; render "$rel/deploy/templates/dashboard-update.$kind" "$tmp"
+    if ! cmp -s "$tmp" "$unit" 2>/dev/null; then install -m 0644 "$tmp" "$unit"; changed=1; fi
+    rm -f "$tmp"
+  done
+  if [[ $changed == 1 ]]; then systemctl daemon-reload; fi
+  systemctl enable --now "$SERVICE-dashboard-update.path" >/dev/null 2>&1 || return 1
+  local allowed=true; [[ $DASHBOARD_UPDATE == 0 ]] && allowed=false
+  printf '{"version":1,"allowed":%s,"at":"%s"}\n' "$allowed" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" | write_status update-ready.json
+}
+
+cmd_dashboard_setup() {
+  need_root dashboard-setup
+  [[ ${1:-} == --quiet ]] && QUIET=1
+  load_conf
+  dashboard_setup "" && info "Đã dựng phần cập nhật từ Dashboard cho $INSTANCE"
+}
+
+cmd_dashboard_update() {
+  need_root dashboard-update
+  load_conf
+  case "${1:-}" in
+    on) set_conf DASHBOARD_UPDATE 1; DASHBOARD_UPDATE=1 ;;
+    off) set_conf DASHBOARD_UPDATE 0; DASHBOARD_UPDATE=0 ;;
+    *) die "Cách dùng: sudo penai dashboard-update on|off" ;;
+  esac
+  dashboard_setup "" || die "Không dựng được phần cập nhật từ Dashboard (bản đang chạy quá cũ? cập nhật trước: sudo penai update)"
+  if [[ $DASHBOARD_UPDATE == 0 ]]; then ok "Đã TẮT nút cập nhật ở Dashboard → Nâng cấp (vẫn xem được phiên bản và bản mới)"
+  else ok "Đã BẬT nút cập nhật ở Dashboard → Nâng cấp (chỉ tài khoản Quản trị)"; fi
+}
+
+run_status() { # run_status <trạng thái> <thông báo> <bắt đầu> <file nhật ký> [số dòng cuối nhật ký]
+  local cur; cur="$(current_release)"
+  "$NODE_BIN/node" -e '
+    const [state, message, startedAt, log, tailN, version, ref, commit] = process.argv.slice(1);
+    let tail = [];
+    if (Number(tailN) > 0) {
+      try { tail = require("fs").readFileSync(log, "utf8").split("\n").filter((l) => l.trim()).slice(-Number(tailN)); } catch {}
+    }
+    const done = state !== "running";
+    process.stdout.write(JSON.stringify({
+      state, message, startedAt, ...(done ? { finishedAt: new Date().toISOString() } : {}),
+      log: require("path").basename(log), running: { version, ref, commit }, tail,
+    }, null, 2) + "\n");
+  ' "$1" "$2" "$3" "$4" "${5:-0}" "$(release_field "$cur" version)" "$(release_field "$cur" ref)" "$(release_field "$cur" commit)" \
+    | write_status update-run.json
+}
+
+dashboard_run() {
+  local started log before after rc
+  started="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  log="$LOG_DIR/dashboard-update-$(date -u +%Y%m%dT%H%M%SZ).log"
+  : > "$log"; chgrp "$APP_USER" "$log"; chmod 0640 "$log"
+  if [[ $DASHBOARD_UPDATE == 0 ]]; then
+    echo "Người quản lý máy chủ đã tắt cập nhật từ Dashboard (sudo penai dashboard-update on để bật)" > "$log"
+    run_status failed "Người quản lý máy chủ đã tắt cập nhật từ Dashboard" "$started" "$log" 1
+    return 0
+  fi
+  before="$(release_field "$(current_release)" commit)"
+  run_status running "Đang cập nhật" "$started" "$log"
+  set +e
+  ( set -e; cmd_update --yes ) >>"$log" 2>&1
+  rc=$?
+  set -e
+  after="$(release_field "$(current_release)" commit)"
+  if [[ $rc != 0 ]]; then
+    run_status failed "Cập nhật không thành công — hệ thống vẫn chạy bản cũ" "$started" "$log" 30
+  elif [[ $after == "$before" ]]; then
+    run_status latest "Đang chạy bản mới nhất, không có gì để cập nhật" "$started" "$log"
+  else
+    run_status ok "Đã cập nhật xong" "$started" "$log"
+  fi
+}
+
+dashboard_check() {
+  local cur err="" out au=0 info_js
+  cur="$(current_release)"; info_js="$cur/deploy/update-info.mjs"
+  [[ -f $info_js ]] || return 0
+  if ! out="$(git_repo fetch --quiet --prune --tags origin 2>&1)"; then
+    # bỏ thông tin đăng nhập có thể nằm trong địa chỉ kho (https://user:token@…)
+    err="Không lấy được thông tin bản mới từ kho mã (mạng? kho riêng tư?): $(printf '%s' "$out" | tail -n1 | sed -E 's#//[^/@ ]*@#//#g' | cut -c1-300)"
+  fi
+  systemctl is-enabled --quiet "$SERVICE-autoupdate.timer" 2>/dev/null && au=1
+  "$NODE_BIN/node" "$info_js" --repo "$REPO_DIR" --release "$cur/release.json" --channel "$CHANNEL" \
+    --tag-re "$TAG_RE" --auto-update "$au" --fetch-error "$err" | write_status update-check.json
+}
+
+cmd_dashboard_request() { # do đơn vị <bản-cài>-dashboard-update.service gọi khi ứng dụng tạo file yêu cầu
+  need_root dashboard-request
+  load_conf
+  local run_req="$DATA_HOME/.penai-update-run" chk_req="$DATA_HOME/.penai-update-check" want_run=0
+  [[ -e $run_req || -L $run_req ]] && want_run=1
+  rm -rf -- "$run_req" "$chk_req"
+  install -d -m 0750 -g "$APP_USER" "$LOG_DIR"
+  if [[ $want_run == 1 ]]; then dashboard_run; fi
+  dashboard_check
 }
 
 cmd_auto_update() {
@@ -736,5 +869,8 @@ case "$cmd" in
   install-sandbox) cmd_install_sandbox ;;
   auto-update) cmd_auto_update "$@" ;;
   set-repo) cmd_set_repo "$@" ;;
+  dashboard-update) cmd_dashboard_update "$@" ;;
+  dashboard-setup) cmd_dashboard_setup "$@" ;;      # nội bộ: dịch vụ tự gọi khi khởi động
+  dashboard-request) cmd_dashboard_request ;;       # nội bộ: đơn vị systemd gọi khi Dashboard yêu cầu
   *) cmd_help; die "Không có lệnh '$cmd'" ;;
 esac
