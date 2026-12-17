@@ -7,8 +7,8 @@
 //   node update-info.mjs --repo <repo.git> --release <release.json> [--channel stable|main]
 //                        [--tag-re <mẫu tag>] [--auto-update 0|1] [--fetch-error <thông báo>]
 import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
-import { pathToFileURL } from "node:url";
+import { readFileSync, realpathSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 
 const args = {};
 for (let i = 2; i < process.argv.length; i += 2) args[process.argv[i].replace(/^--/, "")] = process.argv[i + 1] ?? "";
@@ -139,4 +139,12 @@ function main() {
 }
 
 // Chạy trực tiếp (không chạy khi test import các hàm ở trên)
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) main();
+// So đường dẫn thật: /opt/<bản-cài>/app là liên kết tới thư mục phiên bản
+function isMain() {
+  try {
+    return realpathSync(process.argv[1] ?? "") === realpathSync(fileURLToPath(import.meta.url));
+  } catch {
+    return false;
+  }
+}
+if (isMain()) main();
