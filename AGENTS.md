@@ -74,6 +74,7 @@ Báo người dùng: phiên bản cũ → mới và danh sách "Thay đổi" mà
 | Quay về bản trước | `sudo penai rollback --yes` |
 | Khôi phục dữ liệu | `sudo penai restore /var/backups/<bản-cài>/<thời-điểm> --yes` — CHỈ khi người dùng yêu cầu rõ |
 | Tự cập nhật hằng ngày | `sudo penai auto-update on --every 1d` |
+| Người dùng tự cập nhật không cần SSH | Dashboard → Vận hành → **Nâng cấp** (tài khoản Quản trị): xem phiên bản, bản mới + nội dung thay đổi, bấm Cập nhật. Không muốn cho bấm: `sudo penai dashboard-update off`. Bấm mà lỗi: xem `/var/log/<bản-cài>/update-run.json` và `dashboard-update-*.log`. Chi tiết: [docs/van-hanh.md](docs/van-hanh.md) |
 | Dùng bản fork của họ (kể cả fork riêng tư có tính năng nội bộ) | `sudo penai set-repo <url> [--key <khóa SSH chỉ đọc>] [--tags '<mẫu tag>']` rồi `sudo penai update --yes`. Tính năng riêng đặt trong `apps/server/src/extensions/` để gộp bản mới không xung đột. Chi tiết: [docs/mo-rong.md](docs/mo-rong.md) |
 | Đổi tên miền | Trỏ DNS tên mới → `sudo certbot --nginx -d <tên-mới>` → sửa `PENAI_PUBLIC_URL` trong `/etc/<bản-cài>/penai.env` và `PUBLIC_URL` trong `/etc/<bản-cài>/penai-install.conf` → `sudo penai restart` |
 
@@ -99,8 +100,9 @@ Sau đó mọi lệnh thêm `--instance penai2`: `sudo penai --instance penai2 s
 | `/var/lib/penai/` | Dữ liệu: file người dùng, thư viện agent, token đăng nhập provider, CLI | Không |
 | PostgreSQL database `penai` | Agent, hội thoại, kho tri thức, người dùng… | Chỉ migration thêm bảng/cột |
 | `/var/backups/penai/` | Bản sao lưu (giữ 7 bản) | Tạo mới trước mỗi lần cập nhật |
-| `/var/log/penai/` | Nhật ký các lần cập nhật | Tạo mới |
+| `/var/log/penai/` | Nhật ký các lần cập nhật; `update-check.json` / `update-run.json` / `update-ready.json` cho trang Nâng cấp (ứng dụng chỉ đọc) | Tạo mới |
 | Dịch vụ `penai.service` | Tiến trình Node chạy ứng dụng | Khởi động lại |
+| `penai-dashboard-update.path` + `.service` | Nhận yêu cầu kiểm tra / cập nhật từ Dashboard → Nâng cấp, chạy `penai dashboard-request` bằng root | Dựng lại |
 
 ## Khi người dùng muốn sửa mã nguồn
 

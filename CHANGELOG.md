@@ -4,6 +4,17 @@
 (tăng số LỚN khi có thay đổi phải làm thêm bước thủ công lúc nâng cấp; số VỪA khi thêm tính năng;
 số NHỎ khi sửa lỗi).
 
+## 1.28.0 — 2026-12-17
+
+**Nâng cấp ngay trong Dashboard, không cần SSH**
+
+- Menu mới **Vận hành → Nâng cấp** (chỉ tài khoản Quản trị): xem phiên bản đang chạy; mở trang là tự kiểm tra GitHub xem có bản mới không — kể cả khi đã cách nhiều phiên bản — kèm nội dung thay đổi của từng bản.
+- Nút **Cập nhật lên vX.Y.Z**: máy chủ làm đúng như `sudo penai update` — tự sao lưu dữ liệu, cài bản mới, nâng cấp database, khởi động lại; bản mới lỗi thì tự quay về bản đang dùng. Trang hiện tiến độ, báo khi xong và nhắc tải lại trang.
+- Người quản lý máy chủ không muốn cho bấm (vd máy cài cho khách): `sudo penai dashboard-update off` — trang vẫn hiện phiên bản và bản mới, chỉ ẩn nút.
+- Máy cài nhiều bản PenAI: các bản **cập nhật lần lượt**, không còn cùng lúc cài thư viện và khởi động lại làm máy quá tải.
+
+Cập nhật: `sudo penai update` (lần này vẫn chạy lệnh; từ bản sau bấm ở Dashboard được). Dịch vụ khởi động bằng bản mới tự dựng phần nhận yêu cầu cập nhật — không phải làm gì thêm. Không có migration.
+
 ## 1.27.1 — 2026-12-13
 
 - Sửa lỗi kết nối ngẫu nhiên tới Telegram và các dịch vụ ở xa: bot khởi động mất vài phút, gửi tin có lúc lỗi. Nguyên nhân là thời gian chờ nối mặc định của Node.js quá ngắn (0,25 giây).

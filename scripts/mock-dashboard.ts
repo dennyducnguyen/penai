@@ -9,7 +9,9 @@
 //   Chat (trả lời giả chạy từng chữ) + Inbox giả:  http://127.0.0.1:18899/#/chat  ·  #/inbox
 //   Xem bằng tài khoản Vận hành chỉ phụ trách 1 agent: http://127.0.0.1:18899/mock/scoped (về Quản trị: /mock/admin)
 //   Providers + Kết nối HoiAI (mã kích hoạt giả):  http://127.0.0.1:18899/#/providers
+//   Nâng cấp (kiểm bản mới, cập nhật, khởi động lại giả): http://127.0.0.1:18899/#/upgrade  (làm lại từ đầu: /mock/upgrade-reset)
 import { createServer, type IncomingMessage } from "node:http";
+import { readFileSync } from "node:fs";
 import { BrandingSchema } from "../packages/shared/src/index.js";
 import { composeSystemPrompt } from "../packages/core/src/agent-loop.js";
 import { describeSchedule, formatInZone } from "../packages/core/src/cron.js";
@@ -369,6 +371,45 @@ function readBody(req: IncomingMessage): Promise<Record<string, unknown>> {
   });
 }
 
+// ===== Nâng cấp (Dashboard → Nâng cấp): kiểm bản mới 2,5 giây, cập nhật 8 giây, khởi động lại 4 giây =====
+const UPG_OLD = { version: "1.26.0", ref: "v1.26.0", commit: "aaaaaaaa1111222233334444", installedAt: iso(60 * 24 * 5) };
+const UPG_NEW = { version: "1.28.0", ref: "v1.28.0", commit: "bbbbbbbb5555666677778888", installedAt: new Date().toISOString() };
+const upg = { current: UPG_OLD, checkedAt: null as string | null, checkUntil: 0, runStart: 0, runFinished: null as string | null };
+function upgChangelog(since: string): string {
+  let text = "";
+  try { text = readFileSync(new URL("../CHANGELOG.md", import.meta.url), "utf8"); } catch { return ""; }
+  const num = (s: string) => (/(\d+)\.(\d+)\.(\d+)/.exec(s) ?? []).slice(1).map(Number);
+  const newer = (s: string) => { const a = num(s), b = num(since); for (let i = 0; i < 3; i++) if ((a[i] ?? 0) !== (b[i] ?? 0)) return (a[i] ?? 0) > (b[i] ?? 0); return false; };
+  return text.split(/\n(?=## )/).filter((s) => s.startsWith("## ") && newer(s.slice(3, 20))).join("\n\n");
+}
+function upgradeMock(path: string, method: string, json: (b: unknown, c?: number) => void): boolean {
+  const t = Date.now();
+  if (path === "/mock/upgrade-reset") { Object.assign(upg, { current: UPG_OLD, checkedAt: null, checkUntil: 0, runStart: 0, runFinished: null }); json({ ok: true }); return true; }
+  if (!path.startsWith("/v1/system/update")) return false;
+  const running = upg.runStart > 0 && t - upg.runStart < 8000;
+  const restarting = upg.runStart > 0 && t - upg.runStart >= 8000 && t - upg.runStart < 12000;
+  if (restarting) { json({ error: "Bad gateway" }, 502); return true; }
+  if (upg.runStart > 0 && !running && !upg.runFinished) { upg.runFinished = new Date().toISOString(); upg.current = UPG_NEW; upg.checkedAt = new Date().toISOString(); }
+  if (method === "POST" && path === "/v1/system/update/check") { upg.checkUntil = t + 2500; json({ queued: true }); return true; }
+  if (method === "POST" && path === "/v1/system/update/run") { upg.runStart = t; json({ queued: true }); return true; }
+  if (upg.checkUntil && t >= upg.checkUntil) { upg.checkedAt = new Date().toISOString(); upg.checkUntil = 0; }
+  const latest = { name: "v1.28.0", version: "1.28.0", commit: UPG_NEW.commit };
+  const isOld = upg.current === UPG_OLD;
+  const steps = ["==> Lấy mã mới từ https://github.com/dennyducnguyen/penai.git", "Bản đang chạy : v1.26.0 @ aaaaaaaa", "Cập nhật lên  : v1.28.0 @ bbbbbbbb", "==> Sao lưu cơ sở dữ liệu → /var/backups/penai/20261217-230000", "==> Cài thư viện (pnpm install)", "==> Nâng cấp cơ sở dữ liệu (migration)", "==> Chuyển sang bản mới và khởi động lại"];
+  json({
+    supported: true, ready: true, allowed: true, canRun: true, current: upg.current,
+    check: upg.checkedAt ? {
+      ok: true, checkedAt: upg.checkedAt, channel: "stable", autoUpdate: false, current: upg.current, latest,
+      updateAvailable: isOld, newer: isOld ? [{ tag: "v1.28.0", version: "1.28.0" }, { tag: "v1.27.1", version: "1.27.1" }, { tag: "v1.27.0", version: "1.27.0" }] : [],
+      commits: [], commitCount: 0, changelog: isOld ? upgChangelog("1.26.0") : "",
+    } : null,
+    run: upg.runStart ? { state: running ? "running" : "ok", message: running ? "Đang cập nhật" : "Đã cập nhật xong", startedAt: new Date(upg.runStart).toISOString(), ...(upg.runFinished ? { finishedAt: upg.runFinished } : {}), log: "dashboard-update-20261217T160000Z.log", tail: [] } : null,
+    running, pending: { check: upg.checkUntil > t, run: false },
+    progress: running ? steps.slice(0, 1 + Math.floor((t - upg.runStart) / 1200)) : [],
+  });
+  return true;
+}
+
 createServer(async (req, res) => {
   const url = new URL(req.url ?? "/", "http://x");
   const path = url.pathname;
@@ -393,6 +434,7 @@ createServer(async (req, res) => {
   }
   if (path === "/v1/skills" && method === "GET") return json({ skills: mockSkills.map((s) => ({ ...s, canManage: !isScopedMock() || s.visibility === "granted" })) });
   if (/^\/v1\/users\/[^/]+$/.test(path)) return json({ ok: true, ownedWorkflows: path.endsWith("u3") ? mockWfs.slice(0, 2).map((w) => ({ id: w.id, name: w.definition.name, enabled: w.enabled })) : [] });
+  if (upgradeMock(path, method, json)) return;
   if (path === "/auth/me") return json(me);
   if (path === "/v1/users") return json({ users, agents });
   if (path === "/v1/agents") return json({ agents: isScopedMock() ? agents.slice(0, 1) : agents });

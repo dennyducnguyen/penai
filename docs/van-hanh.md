@@ -18,6 +18,7 @@ Script cài đặt tạo lệnh `/usr/local/bin/penai` trên máy chủ. Mọi l
 | `sudo penai install-sandbox` | Cài bổ sung sandbox (bubblewrap) để lệnh agent chạy được cách ly: cài gói còn thiếu, cấp quyền AppArmor riêng cho bubblewrap, thử lại rồi khởi động lại dịch vụ. Máy đã có sandbox thì không làm gì — [cai-dat.md](cai-dat.md) |
 | `sudo penai auto-update on\|off` | Bật/tắt tự cập nhật (`--channel stable\|main`, `--every 1d`) |
 | `sudo penai set-repo <url> [--key …] [--tags …]` | Đổi nguồn mã (vd bản fork, kể cả repo riêng tư) — [mo-rong.md](mo-rong.md) |
+| `sudo penai dashboard-update on\|off` | Cho / không cho tài khoản Quản trị bấm cập nhật ở Dashboard → **Nâng cấp** (mặc định cho). Tắt thì trang vẫn hiện phiên bản và bản mới, chỉ ẩn nút |
 | `sudo penai version` | Phiên bản lệnh và ứng dụng |
 
 ## Cập nhật hoạt động thế nào
@@ -36,6 +37,20 @@ Script cài đặt tạo lệnh `/usr/local/bin/penai` trên máy chủ. Mọi l
 Nhật ký mỗi lần cập nhật: `/var/log/penai/update-<thời-điểm>.log`.
 
 Tùy chọn: `--ref v1.2.0` (cài đúng một phiên bản), `--channel main` (bản đang phát triển — chỉ dùng để thử), `--no-backup`, `--force` (cài lại dù đang là bản mới nhất).
+
+Máy cài nhiều bản PenAI: mỗi lúc chỉ **một bản** cập nhật (khóa chung `/run/lock/penai-update-all.lock`); bản tới sau chờ bản trước xong mới sao lưu, cài, khởi động lại — kể cả khi nhiều bản cùng tự cập nhật hoặc cùng bấm ở Dashboard.
+
+## Cập nhật từ Dashboard (menu Nâng cấp)
+
+Tài khoản **Quản trị** vào Dashboard → **Vận hành → Nâng cấp**: trang hiện phiên bản đang chạy, tự kiểm tra kho mã xem có bản mới không (cách bao nhiêu phiên bản, nội dung thay đổi lấy từ `CHANGELOG.md`), và nút **Cập nhật** — chạy đúng các bước của `sudo penai update` ở trên (sao lưu, migration, lỗi thì tự quay về bản cũ). Không cần SSH.
+
+Ứng dụng chạy bằng user thường nên không tự chạy lệnh cập nhật:
+
+1. Bấm nút → ứng dụng tạo file yêu cầu rỗng `/var/lib/penai/.penai-update-check` hoặc `.penai-update-run` (khóa API không bấm được — chỉ người đăng nhập Dashboard).
+2. Đơn vị systemd `penai-dashboard-update.path` thấy file → chạy `penai-dashboard-update.service` (root): `penai dashboard-request` — xóa file yêu cầu, `git fetch`, cập nhật nếu được yêu cầu.
+3. Kết quả ghi vào `/var/log/penai/update-check.json`, `update-run.json` (root ghi, nhóm của user dịch vụ chỉ đọc); nhật ký từng lần bấm: `/var/log/penai/dashboard-update-<thời-điểm>.log`.
+
+Bản cài mới có sẵn phần này. Bản cài cũ: sau lần `sudo penai update` lên 1.28.0, dịch vụ khởi động bằng bản mới tự bổ sung (`deploy/update-autosetup.sh`) — không phải làm gì thêm. Kiểm: `sudo penai status` có dòng "Nâng cấp từ Dashboard". Máy bạn quản lý cho khách mà không muốn khách tự cập nhật: `sudo penai dashboard-update off`.
 
 ## Sao lưu và khôi phục
 

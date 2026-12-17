@@ -83,6 +83,7 @@ export const INDEX_HTML = `<!doctype html>
   .sub { opacity: .6; font-size: .88rem; margin-bottom: 16px; }
   .card { border: 1px solid var(--border); border-radius: 12px; padding: 16px; margin-bottom: 14px; background: var(--card); }
   .card h3 { margin: 0 0 10px; font-size: .98rem; }
+  .upg-cl h2 { font-size: 1rem; margin: 14px 0 6px; } .upg-cl h3 { font-size: .92rem; } .upg-cl ul { padding-left: 18px; }
   .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
   .row > input, .row > select, .row > textarea { flex: 1; min-width: 130px; }
   .memory-textarea { display: block; width: 100%; min-height: 180px; resize: vertical; line-height: 1.5; }
@@ -500,6 +501,7 @@ export const INDEX_HTML = `<!doctype html>
     { id: "traces", icon: "📈", label: "Traces", full: true },
     { id: "audit", icon: "📋", label: "Audit log", full: true },
     { id: "usage", icon: "💳", label: "Usage" },
+    { id: "upgrade", icon: "⬆️", label: "Nâng cấp", admin: true },
   ];
   // Điện thoại: thanh trên ẩn nút tài khoản → đưa vào cuối ngăn kéo menu
   function navAccount(nav) {
@@ -4266,6 +4268,147 @@ export const INDEX_HTML = `<!doctype html>
       var f = el("div", { "class": "row", style: "margin-top:12px" }); f.innerHTML = '<input id="capVal" type="number" placeholder="hạn mức token/tháng" style="width:200px"><button id="capSet">Đặt hạn mức</button>'; c.appendChild(f);
       $("#capSet").onclick = function () { api("/v1/usage/cap", { method: "PUT", body: { monthlyTokenLimit: Number($("#capVal").value) } }).then(function () { toast("Đã đặt hạn mức"); PAGES.usage(); }).catch(function (e) { toast(e.message, 1); }); };
     });
+  };
+
+  // ===== Nâng cấp: phiên bản đang chạy, bản mới trên kho mã, nút cập nhật =====
+  // Ứng dụng không tự chạy lệnh cập nhật: nó tạo yêu cầu, dịch vụ root trên máy chủ
+  // (penai dashboard-request) làm và ghi kết quả — xem apps/server/src/system-update.ts.
+  PAGES.upgrade = function () {
+    var m = page("Nâng cấp", "Phiên bản đang chạy và bản cập nhật mới của PenAI");
+    var curCard = card(m), upCard = card(m);
+    var alive = true, timer = null, waitCheck = null, waitSince = 0, clicked = false;
+    state.pageCleanup = function () { alive = false; clearTimeout(timer); };
+    function again(ms) { clearTimeout(timer); if (alive) timer = setTimeout(load, ms); }
+    function when(s) { if (!s) return ""; var d = new Date(s); return isNaN(d.getTime()) ? String(s) : d.toLocaleString("vi-VN"); }
+    function relText(r) {
+      if (!r || !r.version) return "?";
+      var s = "<b>v" + esc(r.version) + "</b>";
+      var extra = [];
+      if (r.ref && r.ref !== "v" + r.version) extra.push(esc(r.ref));
+      if (r.commit) extra.push("<code>" + esc(String(r.commit).slice(0, 8)) + "</code>");
+      return s + (extra.length ? ' <span class="muted">(' + extra.join(" @ ") + ")</span>" : "");
+    }
+    function latestName(c) { var l = (c && c.latest) || {}; return c && c.channel === "main" ? "mã mới nhất trên main" : (l.name || (l.version ? "v" + l.version : "bản mới")); }
+    function pre(lines) { return '<pre style="max-height:260px;overflow:auto;font-size:.78rem;white-space:pre-wrap;margin:8px 0 0">' + esc((lines || []).join(String.fromCharCode(10))) + "</pre>"; }
+
+    function renderCurrent(j) {
+      if (!state.bootCommit) state.bootCommit = j.current && j.current.commit;
+      var c = j.check || {};
+      var rows = [["Phiên bản", relText(j.current)], ["Cài lúc", esc(when(j.current && j.current.installedAt) || "?")]];
+      if (c.channel) rows.push(["Kênh cập nhật", c.channel === "main" ? "main (mã mới nhất, chưa phát hành — máy thử)" : "stable (bản phát hành chính thức)"]);
+      if (c.checkedAt) rows.push(["Kiểm tra lần cuối", esc(when(c.checkedAt))]);
+      curCard.innerHTML = "<h3>Phiên bản đang chạy</h3>" + rows.map(function (r) { return '<div style="margin:3px 0"><span class="muted" style="display:inline-block;min-width:150px">' + r[0] + "</span>" + r[1] + "</div>"; }).join("") +
+        (c.autoUpdate ? '<div class="muted" style="margin-top:8px">🔁 Máy chủ đang bật tự cập nhật: bản mới tự lên trong vài phút, không cần bấm.</div>' : "");
+      if (state.bootCommit && j.current && j.current.commit && j.current.commit !== state.bootCommit) {
+        var b = el("div", { "class": "card", style: "border-color:#22c55e;margin:12px 0 0" }, "✅ Hệ thống đã chạy bản mới. Tải lại trang để dùng giao diện mới. ");
+        var rl = el("button", null, "Tải lại trang"); rl.onclick = function () { location.reload(); }; b.appendChild(rl); curCard.appendChild(b);
+      }
+    }
+
+    function askCheck(j) {
+      waitCheck = (j.check && j.check.checkedAt) || "none"; waitSince = Date.now();
+      api("/v1/system/update/check", { method: "POST" }).then(function (r) { if (!r.queued) waitCheck = null; again(r.queued ? 1500 : 0); })
+        .catch(function (e) { waitCheck = null; toast(e.message, 1); again(0); });
+    }
+
+    function runUpdate(j) {
+      var c = j.check || {}, name = latestName(c);
+      var d = modal("upg-dlg"); d.style.width = "520px"; d.style.maxWidth = "96vw"; d.style.padding = "18px";
+      d.innerHTML = "<h3 style='margin:0 0 8px'>Cập nhật lên " + esc(name) + "?</h3>" +
+        "<ul style='margin:0 0 6px 18px;padding:0;line-height:1.6'><li>Máy chủ tự <b>sao lưu dữ liệu</b> trước khi cập nhật.</li>" +
+        "<li>Mất khoảng <b>2–5 phút</b>. Lúc khởi động lại, người đang chat và các kênh bị gián đoạn vài giây.</li>" +
+        "<li>Bản mới không chạy được thì máy chủ <b>tự quay về bản đang dùng</b>.</li></ul>" +
+        "<div class='dialog-actions'><button class='ghost' id='upX'>Hủy</button><button id='upOk'>⬆️ Cập nhật</button></div><div id='upE'></div>";
+      $("#upX", d).onclick = d.closeNow;
+      $("#upOk", d).onclick = function () {
+        $("#upOk", d).disabled = true;
+        api("/v1/system/update/run", { method: "POST" }).then(function () { d.closeNow(); clicked = true; toast("Đã gửi yêu cầu cập nhật"); again(800); })
+          .catch(function (e) { $("#upOk", d).disabled = false; $("#upE", d).innerHTML = '<div class="err" style="margin-top:8px">' + esc(e.message) + "</div>"; });
+      };
+      d.showModal();
+    }
+
+    function render(j) {
+      renderCurrent(j);
+      if (!j.supported) {
+        upCard.innerHTML = "<h3>Bản cập nhật</h3><div class='muted'>Bản cài này không cập nhật được từ Dashboard (chưa cài bằng script của PenAI). Cập nhật trên máy chủ: <code>sudo penai update</code></div>";
+        return;
+      }
+      if (!j.ready) {
+        upCard.innerHTML = "<h3>Bản cập nhật</h3><div class='muted'>⏳ Máy chủ đang chuẩn bị phần cập nhật từ Dashboard (tự làm khi dịch vụ khởi động). Sau một phút vẫn thấy dòng này thì chạy trên máy chủ: <code>sudo penai update</code></div>";
+        again(5000); return;
+      }
+      var run = j.run || {}, c = j.check, h = "<h3>Bản cập nhật</h3>";
+      if (j.running || (j.pending && j.pending.run)) {
+        clicked = true;
+        upCard.innerHTML = h + "<div>⏳ <b>Đang cập nhật…</b> Thường mất 2–5 phút, trang tự báo khi xong. Có thể rời trang, việc cập nhật vẫn chạy trên máy chủ.</div>" + (j.progress && j.progress.length ? pre(j.progress) : "");
+        again(3000); return;
+      }
+      var parts = [];
+      var recent = run.finishedAt && Date.now() - new Date(run.finishedAt).getTime() < 24 * 3600 * 1000;
+      if (recent && run.state === "ok" && (clicked || (state.bootCommit && j.current && j.current.commit !== state.bootCommit))) {
+        parts.push('<div class="card" style="border-color:#22c55e">✅ Đã cập nhật xong lúc ' + esc(when(run.finishedAt)) + ".</div>");
+      } else if (recent && run.state === "failed") {
+        parts.push('<div class="card" style="border-color:#ef4444"><b class="err">Lần cập nhật lúc ' + esc(when(run.startedAt)) + " không thành công.</b> " + esc(run.message || "") +
+          (run.tail && run.tail.length ? pre(run.tail) : "") + '<div class="muted" style="margin-top:6px">Gửi đoạn trên cho người hỗ trợ, hoặc xem thêm trên máy chủ: <code>sudo penai logs</code></div></div>');
+      } else if (run.state === "stale") {
+        parts.push('<div class="card muted">Lượt cập nhật lúc ' + esc(when(run.startedAt)) + " không báo kết quả (máy chủ tắt giữa chừng?). Kiểm tra trên máy chủ: <code>sudo penai status</code></div>");
+      }
+      var waiting = (j.pending && j.pending.check) || (waitCheck && (!c || (c.checkedAt || "none") === waitCheck));
+      if (waiting && Date.now() - waitSince < 90000) {
+        parts.push("<div>🔎 Đang kiểm tra bản mới trên kho mã…</div>");
+        upCard.innerHTML = h + parts.join("");
+        again(2000); return;
+      }
+      waitCheck = null;
+      if (!c) {
+        parts.push("<div class='muted'>Chưa kiểm tra bản mới.</div>");
+      } else {
+        if (!c.ok) parts.push('<div class="err" style="margin-bottom:8px">⚠️ ' + esc(c.error || "Không kiểm tra được bản mới") + "</div>");
+        if (c.updateAvailable) {
+          var info = "";
+          if (c.channel === "main") info = "Nhánh <b>main</b> có <b>" + (c.commitCount || "?") + "</b> thay đổi mới chưa có trên máy này.";
+          else if ((c.newer || []).length > 1) info = "Có <b>" + c.newer.length + " bản mới</b>: " + c.newer.map(function (t) { return '<span class="pill">' + esc(t.tag) + "</span>"; }).join(" ") + " — mới nhất <b>" + esc(latestName(c)) + "</b>.";
+          else info = "Có bản mới <b>" + esc(latestName(c)) + "</b>.";
+          parts.push("<div style='font-size:1.02rem'>🆕 " + info + "</div>");
+          var act = el("div", { "class": "row", style: "margin:12px 0" });
+          parts.push("<div id='upAct'></div>");
+          if (c.changelog) parts.push("<div class='muted' style='margin-top:10px'>Có gì mới:</div><div class='upg-cl' style='border:1px solid var(--border);border-radius:10px;padding:4px 14px;margin-top:6px;max-height:480px;overflow:auto'>" + md(c.changelog) + "</div>");
+          if ((c.commits || []).length) parts.push("<div class='muted' style='margin-top:10px'>Thay đổi trên main:</div><ul style='margin:6px 0 0 18px;padding:0'>" + c.commits.map(function (x) { return "<li><code>" + esc(x.hash) + "</code> " + esc(x.subject) + "</li>"; }).join("") + "</ul>");
+          upCard.innerHTML = h + parts.join("");
+          var slot = $("#upAct", upCard);
+          if (j.canRun) {
+            var go = el("button", null, "⬆️ Cập nhật lên " + esc(latestName(c))); go.onclick = function () { runUpdate(j); }; act.appendChild(go);
+          } else {
+            act.appendChild(el("span", { "class": "muted" }, j.allowed === false ? "Người quản lý máy chủ đã tắt cập nhật từ Dashboard — nhờ họ cập nhật, hoặc chạy trên máy chủ: <code>sudo penai update</code>" : "Đăng nhập Dashboard bằng tài khoản Quản trị để cập nhật."));
+          }
+          var re1 = el("button", { "class": "ghost" }, "🔎 Kiểm tra lại"); re1.onclick = function () { askCheck(j); }; act.appendChild(re1);
+          slot.appendChild(act);
+          return;
+        }
+        parts.push("<div style='font-size:1.02rem'>✅ Bạn đang dùng bản mới nhất" + (c.latest && c.latest.version ? " (" + esc(latestName(c)) + ")" : "") + ".</div>");
+      }
+      upCard.innerHTML = h + parts.join("");
+      var row = el("div", { "class": "row", style: "margin-top:12px" });
+      var re2 = el("button", { "class": "ghost" }, "🔎 Kiểm tra lại"); re2.onclick = function () { askCheck(j); }; row.appendChild(re2);
+      upCard.appendChild(row);
+    }
+
+    function load() {
+      api("/v1/system/update").then(function (j) {
+        if (!alive) return;
+        // Mở trang là tự kiểm tra bản mới (một lần) — đặt cờ chờ trước khi vẽ để hiện "Đang kiểm tra…"
+        if (!state.upgradeAsked && j.supported && j.ready && !j.running && !(j.pending && (j.pending.run || j.pending.check))) { state.upgradeAsked = true; askCheck(j); }
+        render(j);
+      }).catch(function (e) {
+        if (!alive) return;
+        if (clicked) { upCard.innerHTML = "<h3>Bản cập nhật</h3><div>⏳ Hệ thống đang khởi động lại với bản mới…</div>"; again(3000); return; }
+        upCard.innerHTML = '<h3>Bản cập nhật</h3><div class="err">' + esc(e.message) + "</div>";
+      });
+    }
+    state.upgradeAsked = false;
+    upCard.innerHTML = "<h3>Bản cập nhật</h3><div class='muted'>Đang tải…</div>";
+    load();
   };
 
   // ===== Thư viện file của agent (26/09/2026) =====

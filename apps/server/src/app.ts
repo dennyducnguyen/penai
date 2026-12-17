@@ -303,6 +303,7 @@ import { CHANNEL_SCOPES } from "./mcp-channel-tools.js";
 import { buildXlsx, type XlsxCell } from "./xlsx.js";
 import { isMcpPublicPath, registerMcpServerRoutes } from "./mcp-server.js";
 import { registerBrowserRoutes } from "./browser-runtime.js";
+import { registerSystemUpdateRoutes } from "./system-update.js";
 import { registerWorkflowRoutes } from "./workflow-routes.js";
 import { getWorkflowService } from "./workflow-service.js";
 import { registerWsdbRoutes } from "./wsdb-routes.js";
@@ -816,6 +817,9 @@ export function buildApp(deps: AppDeps): FastifyInstance {
 
   // Trình duyệt của agent: hồ sơ cookie, thử truy cập, phiên đang mở (ws_admin)
   registerBrowserRoutes(app, { db });
+
+  // Dashboard → Nâng cấp: phiên bản, kiểm bản mới, cập nhật qua dịch vụ root (ws_admin)
+  registerSystemUpdateRoutes(app, { db });
 
   // Quy trình tự động: /v1/workflows/*, /v1/secrets, webhook /webhooks/workflow/:id/:token
   registerWorkflowRoutes(app, { svc: getWorkflowService(deps), db });
