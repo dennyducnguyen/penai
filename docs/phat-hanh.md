@@ -18,6 +18,8 @@ Học viên **chỉ nhận tag**, không bao giờ nhận `main` — thứ đang
 4. CI xanh → gộp (squash merge) vào `main`.
 5. Trong ≤ 5 phút máy demo tự cập nhật (xem: `sudo penai --instance <tên> status`). Thử trên máy demo.
 
+Muốn thử chính nút **Dashboard → Nâng cấp** trên máy demo (cập nhật bằng nút thay vì lịch tự động): trước khi gộp, tạm dừng lịch `sudo systemctl stop <tên>-autoupdate.timer`; gộp xong vào trang Nâng cấp, thấy "Nhánh main có N thay đổi mới" → bấm Cập nhật. Thử xong bật lại: `sudo systemctl start <tên>-autoupdate.timer`. Kết quả từng lần bấm: `/var/log/<tên>/update-run.json`, nhật ký `dashboard-update-*.log`.
+
 ## Phát hành phiên bản cho học viên
 
 Khi máy demo chạy ổn:
