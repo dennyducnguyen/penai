@@ -430,38 +430,181 @@ cmd_reset_password() {
 # 2.1.112 — bản cuối cùng chạy bằng Node.js — qua npm.
 CLAUDE_LEGACY_VERSION="2.1.112"
 CLAUDE_LEGACY_MARK="penai-claude-legacy"
+# CPU thiếu tập lệnh (AVX2, SSE4.2, PCLMUL…) mà vẫn muốn bản mới: chạy đúng file chính
+# thức qua bộ giả lập CPU qemu-user (QEMU ≥ 7.2 giả lập được SSE4.2/AVX2). Khởi động chậm
+# hơn vài giây và tốn CPU hơn. Thứ tự chọn — Claude: chạy thẳng → giả lập → 2.1.112;
+# Antigravity (agy): chạy thẳng → giả lập.
+CLI_EMU_MARK="penai-cli-emu"
+CLAUDE_DL_BASE="https://downloads.claude.ai/claude-code-releases"
+QEMU_X86="/usr/bin/qemu-x86_64"
 
 cpu_has_avx2() { [[ $(uname -m) != x86_64 ]] || grep -qw avx2 /proc/cpuinfo; }
 
-claude_cli_runs() { # CLI claude khởi động được dưới user dịch vụ (chạy từ /tmp như browser_launch_ok)
-  (cd /tmp && as_app timeout 30 "$DATA_HOME/.local/bin/claude" --version) >/dev/null 2>&1
+cli_bin() { printf '%s' "$DATA_HOME/.local/bin/$1"; }   # cli_bin claude|agy
+
+cli_mode() { # cli_mode claude|agy → native | emu | legacy | none (cách CLI đang được cài)
+  local bin head
+  bin="$(cli_bin "$1")"
+  [[ -e $bin ]] || { echo none; return 0; }
+  head="$(head -c 2048 "$bin" 2>/dev/null | tr -d '\0' || true)"
+  if [[ -f $bin && ! -L $bin && $head == *"$CLI_EMU_MARK"* ]]; then echo emu
+  elif [[ -f $bin && ! -L $bin && $head == *"$CLAUDE_LEGACY_MARK"* ]]; then echo legacy
+  else echo native; fi
+}
+
+cli_runs() { # CLI khởi động được dưới user dịch vụ (chạy từ /tmp như browser_launch_ok)
+  (cd /tmp && as_app timeout 90 "$(cli_bin "$1")" --version) >/dev/null 2>&1
+}
+claude_cli_runs() { cli_runs claude; }
+
+cli_status() { # cli_status claude|agy <trạng thái> <thông báo> — cho Dashboard → Providers
+  [[ -n ${LOG_DIR:-} && -n ${APP_USER:-} ]] || return 0
+  install -d -m 0750 -g "$APP_USER" "$LOG_DIR" 2>/dev/null || return 0
+  local ver=""
+  [[ $2 == ok ]] && ver="$(cd /tmp && as_app timeout 90 "$(cli_bin "$1")" --version 2>/dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -n1 || true)"
+  "$NODE_BIN/node" -e '
+    const [cli, state, message, mode, version] = process.argv.slice(1);
+    process.stdout.write(JSON.stringify({ cli, state, message, mode, version: version || null, at: new Date().toISOString() }, null, 2) + "\n");
+  ' "$1" "$2" "$3" "$(cli_mode "$1")" "$ver" | write_status "cli-$1.json" || true
+}
+
+ensure_qemu() {
+  [[ $(uname -m) == x86_64 ]] || return 1
+  [[ -x $QEMU_X86 ]] && return 0
+  info "Cài bộ giả lập CPU (qemu-user)"
+  DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends qemu-user >/dev/null 2>&1 || { warn "Không cài được qemu-user"; return 1; }
+}
+
+# emu_wrap <claude|agy> <file chạy thật> — đặt file bọc chạy file thật qua qemu-x86_64.
+# File bọc giới hạn số CLI giả lập chạy cùng lúc trên CẢ MÁY (mọi bản PenAI, mọi CLI)
+# bằng các khóa /run/lock/penai-cli-emu.N — giả lập tốn CPU.
+emu_wrap() {
+  local name="$1" real="$2" wrapper tmp slots env_line=""
+  wrapper="$(cli_bin "$name")"
+  slots="$(nproc 2>/dev/null || echo 2)"
+  [[ $name == claude ]] && env_line="export DISABLE_AUTOUPDATER=1   # file bọc không tự cập nhật được — cập nhật bằng penai"
+  tmp="$(mktemp)"
+  cat > "$tmp" <<WRAP
+#!/bin/sh
+# $CLI_EMU_MARK — do lệnh penai install-cli tạo: CPU máy chủ thiếu tập lệnh mà $name bản mới
+# cần → chạy file chính thức qua bộ giả lập CPU qemu-user. Đừng sửa tay.
+# Cập nhật: Dashboard → Providers → Cập nhật, hoặc sudo penai install-cli $name --force
+$env_line
+BIN="$real"
+# Số CLI giả lập chạy cùng lúc trên cả máy (mọi bản PenAI) — mặc định bằng số nhân CPU
+SLOTS="\${PENAI_CLI_EMU_SLOTS:-$slots}"
+umask 022
+waited=0
+while [ "\$waited" -lt 240 ]; do
+  i=1; seen=0
+  while [ "\$i" -le "\$SLOTS" ]; do
+    f="/run/lock/penai-cli-emu.\$i"
+    [ -e "\$f" ] || touch "\$f" 2>/dev/null
+    if [ -r "\$f" ]; then
+      seen=1
+      exec 9<"\$f"
+      if flock -n 9; then exec $QEMU_X86 -cpu max "\$BIN" "\$@"; fi
+      exec 9<&-
+    fi
+    i=\$((i + 1))
+  done
+  # Không tạo được file khóa nào (máy khóa /run/lock) → chạy luôn, không giới hạn
+  [ "\$seen" = 1 ] || break
+  sleep 1
+  waited=\$((waited + 1))
+done
+# Chờ quá 4 phút: chạy luôn, không để người dùng treo
+exec $QEMU_X86 -cpu max "\$BIN" "\$@"
+WRAP
+  rm -f "$wrapper"   # có thể là liên kết tới bản không chạy được — xóa liên kết, không ghi đè qua nó
+  install -m 0750 -o "$APP_USER" -g "$APP_USER" "$tmp" "$wrapper"; rm -f "$tmp"
+}
+
+# Tải bản Claude Code chính thức mới nhất (kiểm mã băm theo manifest) rồi bọc qua giả lập.
+claude_emu_install() {
+  ensure_qemu || return 1
+  local dir="$DATA_HOME/.local/share/claude-emu" ver sum tmp bin
+  ver="$(curl -fsSL --max-time 30 "$CLAUDE_DL_BASE/latest" 2>/dev/null || true)"
+  [[ $ver =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { warn "Không lấy được số phiên bản Claude Code mới nhất (mạng?)"; return 1; }
+  install -d -m 0750 -o "$APP_USER" -g "$APP_USER" "$DATA_HOME/.local/share" "$dir"
+  bin="$dir/claude-$ver"
+  if [[ ! -x $bin ]]; then
+    info "Tải Claude Code $ver (file chính thức, ~200 MB)"
+    sum="$(curl -fsSL --max-time 60 "$CLAUDE_DL_BASE/$ver/manifest.json" 2>/dev/null | "$NODE_BIN/node" -e '
+      let s = ""; process.stdin.on("data", (d) => (s += d)).on("end", () => {
+        try { process.stdout.write(JSON.parse(s).platforms["linux-x64"].checksum || ""); } catch {}
+      });' || true)"
+    [[ $sum =~ ^[0-9a-f]{64}$ ]] || { warn "Không đọc được mã kiểm tra (manifest) của Claude Code $ver"; return 1; }
+    tmp="$(mktemp "$dir/.tai.XXXXXX")"
+    if ! curl -fsSL --max-time 900 -o "$tmp" "$CLAUDE_DL_BASE/$ver/linux-x64/claude"; then rm -f "$tmp"; warn "Tải Claude Code lỗi (mạng?)"; return 1; fi
+    if ! echo "$sum  $tmp" | sha256sum -c --quiet - >/dev/null 2>&1; then rm -f "$tmp"; warn "File Claude Code tải về sai mã kiểm tra — bỏ"; return 1; fi
+    chmod 0755 "$tmp"; chown "$APP_USER:$APP_USER" "$tmp"; mv -f "$tmp" "$bin"
+  fi
+  emu_wrap claude "$bin"
+  if ! cli_runs claude; then warn "Claude Code $ver chạy qua giả lập vẫn lỗi"; return 1; fi
+  # giữ 2 bản gần nhất
+  find "$dir" -maxdepth 1 -name 'claude-*' -type f -printf '%T@ %p\n' | sort -rn | tail -n +3 | cut -d' ' -f2- | xargs -r rm -f
+  ok "Claude Code $ver chạy qua giả lập CPU: $(cli_bin claude)"
 }
 
 install_claude_cli() {
-  local bin="$DATA_HOME/.local/bin/claude" legacy="$DATA_HOME/.local/share/claude-legacy" tmp
+  local bin legacy="$DATA_HOME/.local/share/claude-legacy" tmp
+  bin="$(cli_bin claude)"
+  cli_status claude installing "Đang cài Claude Code"
   if cpu_has_avx2; then
-    # Máy từng cài bản 2.1.112 (file bọc), nay CPU đã có AVX2 → gỡ file bọc để nhận bản mới.
-    if [[ -f $bin && ! -L $bin ]] && grep -q "$CLAUDE_LEGACY_MARK" "$bin" 2>/dev/null; then rm -f "$bin"; fi
+    # Máy từng cài file bọc (2.1.112 / giả lập), nay CPU đã có AVX2 → gỡ file bọc để nhận bản chạy thẳng.
+    if [[ $(cli_mode claude) == legacy || $(cli_mode claude) == emu ]]; then rm -f "$bin"; fi
     info "Cài Claude Code CLI (script chính thức claude.ai/install.sh) cho user $APP_USER"
-    if as_app bash -c 'curl -fsSL https://claude.ai/install.sh | bash' ; then ok "Claude Code CLI: $bin"
-    else warn "Cài Claude Code CLI thất bại — thử lại sau: sudo penai install-cli claude"; fi
+    if as_app bash -c 'curl -fsSL https://claude.ai/install.sh | bash' ; then ok "Claude Code CLI: $bin"; cli_status claude ok "Claude Code chạy thẳng trên CPU"
+    else warn "Cài Claude Code CLI thất bại — thử lại sau: sudo penai install-cli claude"; cli_status claude failed "Cài Claude Code thất bại (mạng?) — thử lại"; fi
     return 0
   fi
-  warn "CPU của máy chủ không có tập lệnh AVX2 — Claude Code bản mới không chạy được trên máy này (lỗi \"Illegal instruction\")."
+  warn "CPU của máy chủ thiếu tập lệnh (AVX2) mà Claude Code bản mới cần — chạy bản mới qua bộ giả lập CPU (qemu-user)."
+  if claude_emu_install; then
+    cli_status claude ok "Claude Code chạy qua giả lập CPU (CPU máy chủ thiếu AVX2) — khởi động chậm hơn vài giây"
+    return 0
+  fi
+  warn "Không chạy được Claude Code bản mới qua giả lập — dùng bản $CLAUDE_LEGACY_VERSION."
   info "Cài Claude Code $CLAUDE_LEGACY_VERSION (bản cuối chạy bằng Node.js) qua npm cho user $APP_USER"
   install -d -m 0750 -o "$APP_USER" -g "$APP_USER" "$DATA_HOME/.local/share" "$legacy"
   if ! (cd /tmp && as_app npm install --silent --no-audit --no-fund --prefix "$legacy" "@anthropic-ai/claude-code@$CLAUDE_LEGACY_VERSION"); then
-    warn "Cài Claude Code $CLAUDE_LEGACY_VERSION thất bại (mạng?) — thử lại sau: sudo penai install-cli claude"; return 0
+    warn "Cài Claude Code $CLAUDE_LEGACY_VERSION thất bại (mạng?) — thử lại sau: sudo penai install-cli claude"; cli_status claude failed "Cài Claude Code thất bại (mạng?) — thử lại"; return 0
   fi
   tmp="$(mktemp)"
   printf '#!/bin/sh\n# %s — do lệnh penai install-cli tạo vì CPU không có AVX2. Đừng sửa tay.\nexec "%s/node" "%s/node_modules/@anthropic-ai/claude-code/cli.js" "$@"\n' \
     "$CLAUDE_LEGACY_MARK" "$NODE_BIN" "$legacy" > "$tmp"
   rm -f "$bin"   # có thể là liên kết tới bản mới không chạy được — xóa liên kết, không ghi đè qua nó
   install -m 0750 -o "$APP_USER" -g "$APP_USER" "$tmp" "$bin"; rm -f "$tmp"
-  if claude_cli_runs; then ok "Claude Code CLI $CLAUDE_LEGACY_VERSION: $bin"
-  else warn "Đã cài Claude Code $CLAUDE_LEGACY_VERSION nhưng chưa chạy được — xem: sudo -u $APP_USER $bin --version"; fi
+  if cli_runs claude; then ok "Claude Code CLI $CLAUDE_LEGACY_VERSION: $bin"; cli_status claude ok "Claude Code $CLAUDE_LEGACY_VERSION (bản cũ chạy bằng Node — CPU máy chủ thiếu AVX2)"
+  else warn "Đã cài Claude Code $CLAUDE_LEGACY_VERSION nhưng chưa chạy được — xem: sudo -u $APP_USER $bin --version"; cli_status claude failed "Claude Code $CLAUDE_LEGACY_VERSION cài xong nhưng không chạy được"; fi
   warn "Bản $CLAUDE_LEGACY_VERSION không tự nâng cấp và có thể không nhận tên model mới. Nếu Agents báo lỗi model, hãy gõ ID model đầy đủ thay cho tên tắt (sonnet/opus/haiku)."
-  warn "Muốn dùng bản mới: nhờ nhà cung cấp VPS đổi kiểu CPU của máy ảo sang \"host\" (host-passthrough), khởi động lại máy, rồi chạy lại: sudo penai install-cli claude"
+}
+
+install_agy_cli() { # install_agy_cli <force 0|1>
+  local bin dir="$DATA_HOME/.local/share/agy-emu"
+  bin="$(cli_bin agy)"
+  if [[ ${1:-0} == 0 && -e $bin ]] && cli_runs agy; then
+    ok "Antigravity CLI đã có ($bin) — nâng cấp: sudo penai install-cli agy --force"
+    cli_status agy ok "Antigravity CLI sẵn sàng"
+    return 0
+  fi
+  cli_status agy installing "Đang cài Antigravity CLI"
+  rm -f "$bin"
+  info "Cài Antigravity CLI (script chính thức antigravity.google/cli/install.sh) cho user $APP_USER"
+  # Trình cài tự chạy file vừa tải ở bước cấu hình — CPU thiếu tập lệnh thì bước đó lỗi, file vẫn có
+  as_app bash -c 'curl -fsSL https://antigravity.google/cli/install.sh | bash' || true
+  if [[ ! -f $bin ]]; then
+    warn "Cài Antigravity CLI thất bại — thử lại sau: sudo penai install-cli agy"; cli_status agy failed "Cài Antigravity CLI thất bại (mạng?) — thử lại"; return 0
+  fi
+  if cli_runs agy; then ok "Antigravity CLI: $bin"; cli_status agy ok "Antigravity CLI chạy thẳng trên CPU"; return 0; fi
+  warn "CPU của máy chủ thiếu tập lệnh mà Antigravity CLI cần — chạy qua bộ giả lập CPU (qemu-user)."
+  if ensure_qemu; then
+    install -d -m 0750 -o "$APP_USER" -g "$APP_USER" "$DATA_HOME/.local/share" "$dir"
+    mv -f "$bin" "$dir/agy"
+    emu_wrap agy "$dir/agy"
+    if cli_runs agy; then ok "Antigravity CLI chạy qua giả lập CPU: $bin"; cli_status agy ok "Antigravity CLI chạy qua giả lập CPU (CPU máy chủ thiếu tập lệnh) — khởi động chậm hơn vài giây"; return 0; fi
+  fi
+  warn "Antigravity CLI không chạy được trên CPU này"; cli_status agy failed "Antigravity CLI không chạy được trên CPU máy chủ này"
 }
 
 # Số tiến trình Claude Code chạy cùng lúc — sửa hai số trong penai.config.json5
@@ -516,16 +659,7 @@ cmd_install_cli() {
   load_conf
   install -d -m 0750 -o "$APP_USER" -g "$APP_USER" "$DATA_HOME/.local" "$DATA_HOME/.local/bin"
   if [[ $which == claude || $which == all ]]; then install_claude_cli; fi
-  if [[ $which == agy || $which == all ]]; then
-    if [[ -x $DATA_HOME/.local/bin/agy && $force == 0 ]]; then
-      ok "Antigravity CLI đã có ($DATA_HOME/.local/bin/agy) — nâng cấp: sudo penai install-cli agy --force"
-    else
-      [[ $force == 1 ]] && rm -f "$DATA_HOME/.local/bin/agy"
-      info "Cài Antigravity CLI (script chính thức antigravity.google/cli/install.sh) cho user $APP_USER"
-      if as_app bash -c 'curl -fsSL https://antigravity.google/cli/install.sh | bash'; then ok "Antigravity CLI: $DATA_HOME/.local/bin/agy"
-      else warn "Cài Antigravity CLI thất bại — thử lại sau: sudo penai install-cli agy"; fi
-    fi
-  fi
+  if [[ $which == agy || $which == all ]]; then install_agy_cli "$force"; fi
   echo "Tiếp theo: Dashboard → Providers → bấm Đăng nhập ở dòng Claude / Antigravity."
 }
 
@@ -760,15 +894,36 @@ dashboard_check() {
     --tag-re "$TAG_RE" --auto-update "$au" --fetch-error "$err" | write_status update-check.json
 }
 
+dashboard_cli() { # dashboard_cli claude|agy — Dashboard → Providers → Cài / Cập nhật CLI
+  local name="$1" log rc
+  log="$LOG_DIR/dashboard-cli-$name-$(date -u +%Y%m%dT%H%M%SZ).log"
+  : > "$log"; chgrp "$APP_USER" "$log"; chmod 0640 "$log"
+  install -d -m 0750 -o "$APP_USER" -g "$APP_USER" "$DATA_HOME/.local" "$DATA_HOME/.local/bin"
+  set +e
+  if [[ $name == claude ]]; then ( set -e; install_claude_cli ) >>"$log" 2>&1
+  else ( set -e; install_agy_cli 1 ) >>"$log" 2>&1; fi
+  rc=$?
+  set -e
+  if [[ $rc != 0 ]]; then cli_status "$name" failed "Cài lỗi — xem $log"; fi
+  find "$LOG_DIR" -maxdepth 1 -name "dashboard-cli-$name-*.log" -printf '%T@ %p\n' | sort -rn | tail -n +6 | cut -d' ' -f2- | xargs -r rm -f
+}
+
 cmd_dashboard_request() { # do đơn vị <bản-cài>-dashboard-update.service gọi khi ứng dụng tạo file yêu cầu
   need_root dashboard-request
   load_conf
-  local run_req="$DATA_HOME/.penai-update-run" chk_req="$DATA_HOME/.penai-update-check" want_run=0
+  local run_req="$DATA_HOME/.penai-update-run" chk_req="$DATA_HOME/.penai-update-check"
+  local cl_req="$DATA_HOME/.penai-install-claude" agy_req="$DATA_HOME/.penai-install-agy"
+  local want_run=0 want_check=0 want_cl=0 want_agy=0
   [[ -e $run_req || -L $run_req ]] && want_run=1
-  rm -rf -- "$run_req" "$chk_req"
+  [[ -e $chk_req || -L $chk_req ]] && want_check=1
+  [[ -e $cl_req || -L $cl_req ]] && want_cl=1
+  [[ -e $agy_req || -L $agy_req ]] && want_agy=1
+  rm -rf -- "$run_req" "$chk_req" "$cl_req" "$agy_req"
   install -d -m 0750 -g "$APP_USER" "$LOG_DIR"
+  if [[ $want_cl == 1 ]]; then dashboard_cli claude; fi
+  if [[ $want_agy == 1 ]]; then dashboard_cli agy; fi
   if [[ $want_run == 1 ]]; then dashboard_run; fi
-  dashboard_check
+  if [[ $want_run == 1 || $want_check == 1 ]]; then dashboard_check; fi
 }
 
 cmd_auto_update() {
@@ -824,16 +979,20 @@ cmd_doctor() {
   if [[ ! -x $DATA_HOME/.local/bin/claude ]]; then
     warn "CLI claude đã cài — KHÔNG ĐẠT: sudo penai install-cli claude"; fail=1
   elif claude_cli_runs; then
-    ok "CLI claude chạy được ($(cd /tmp && as_app timeout 30 "$DATA_HOME/.local/bin/claude" --version 2>/dev/null | head -n1))"
+    local how=""
+    case "$(cli_mode claude)" in emu) how=", chạy qua giả lập CPU" ;; legacy) how=", bản cũ chạy bằng Node" ;; esac
+    ok "CLI claude chạy được ($(cd /tmp && as_app timeout 60 "$DATA_HOME/.local/bin/claude" --version 2>/dev/null | head -n1)$how)"
   elif ! cpu_has_avx2; then
-    warn "CLI claude KHÔNG chạy được: CPU máy chủ không có tập lệnh AVX2 mà bản đang cài cần — sửa: sudo penai install-cli claude (tự cài bản $CLAUDE_LEGACY_VERSION chạy được trên CPU này)"; fail=1
+    warn "CLI claude KHÔNG chạy được: CPU máy chủ không có tập lệnh AVX2 mà bản đang cài cần — sửa: sudo penai install-cli claude (tự chạy bản mới qua giả lập CPU, hoặc bản $CLAUDE_LEGACY_VERSION)"; fail=1
   else
     warn "CLI claude đã cài nhưng không chạy được — cài lại: sudo penai install-cli claude"; fail=1
   fi
-  if ! cpu_has_avx2; then
-    warn "CPU không có AVX2 (kiểu CPU ảo hóa cũ): Claude Code bị giữ ở bản $CLAUDE_LEGACY_VERSION. Muốn bản mới: nhờ nhà cung cấp VPS đổi kiểu CPU sang \"host\" rồi chạy sudo penai install-cli claude"
+  if ! cpu_has_avx2 && [[ $(cli_mode claude) == legacy ]]; then
+    warn "CPU không có AVX2: Claude Code đang là bản cũ $CLAUDE_LEGACY_VERSION. Lên bản mới qua giả lập CPU: sudo penai install-cli claude (hoặc Dashboard → Providers → Cập nhật Claude)"
   fi
-  check "CLI agy đã cài" "test -x $DATA_HOME/.local/bin/agy" "sudo penai install-cli agy"
+  if [[ ! -e $DATA_HOME/.local/bin/agy ]]; then warn "CLI agy đã cài — KHÔNG ĐẠT: sudo penai install-cli agy"
+  elif cli_runs agy; then ok "CLI agy chạy được$([[ $(cli_mode agy) == emu ]] && echo " (qua giả lập CPU)")"
+  else warn "CLI agy đã cài nhưng không chạy được — cài lại: sudo penai install-cli agy --force"; fi
   local pwdir; pwdir="$(current_release)/packages/tools/node_modules/playwright-core"
   if [[ -d $pwdir ]]; then
     check "Trình duyệt Chromium cho agent" "browser_launch_ok $pwdir" "sudo penai install-browser"

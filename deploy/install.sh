@@ -53,6 +53,9 @@ Tùy chọn:
   --memory-max <MB>       Giới hạn RAM cho dịch vụ (vd 700) — nên đặt khi máy chạy nhiều thứ
   --no-nginx              Không cấu hình nginx/HTTPS (tự lo reverse proxy)
   --no-ssl                Cấu hình nginx nhưng không xin chứng chỉ HTTPS
+  --tls-cert-dir <thư mục> Dùng chứng chỉ có sẵn trong thư mục (fullchain.pem + privkey.pem), vd chứng chỉ
+                          wildcard /etc/letsencrypt/live/penai.vn — không xin chứng chỉ riêng cho bản này
+  --pg-shared-buffers <cỡ> Bộ nhớ đệm của cụm PostgreSQL riêng (mặc định 64MB; máy chạy nhiều bản: 32MB)
   --skip-cli              Không cài Claude Code CLI / Antigravity CLI
   --with-office           Cài thêm LibreOffice (agent chuyển đổi Word/Excel/PowerPoint → PDF)
   --yes                   Không hỏi xác nhận (bắt buộc khi chạy qua SSH không có bàn phím)
@@ -61,7 +64,7 @@ EOF
 
 # ------------------------------------------------------------------ tham số
 INSTANCE="penai"; DOMAIN=""; EMAIL=""; PORT=""; DB_PORT="5432"; NEW_CLUSTER=0; REPO_URL="$REPO_URL_DEFAULT"
-REPO_SSH_KEY=""; TAG_RE=""; REF=""; CHANNEL="stable"; AUTO_UPDATE=0; ADMIN_PASSWORD=""; MEMORY_MAX=""; NO_NGINX=0; NO_SSL=0; SKIP_CLI=0
+REPO_SSH_KEY=""; TAG_RE=""; REF=""; CHANNEL="stable"; AUTO_UPDATE=0; ADMIN_PASSWORD=""; MEMORY_MAX=""; NO_NGINX=0; NO_SSL=0; SKIP_CLI=0; TLS_CERT_DIR=""; PG_SHARED_BUFFERS="64MB"
 WITH_OFFICE=0; ASSUME_YES=0
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -81,6 +84,8 @@ while [[ $# -gt 0 ]]; do
     --memory-max) MEMORY_MAX="${2:-}"; shift 2 ;;
     --no-nginx) NO_NGINX=1; NO_SSL=1; shift ;;
     --no-ssl) NO_SSL=1; shift ;;
+    --tls-cert-dir) TLS_CERT_DIR="${2:-}"; shift 2 ;;
+    --pg-shared-buffers) PG_SHARED_BUFFERS="${2:-}"; shift 2 ;;
     --skip-cli) SKIP_CLI=1; shift ;;
     --with-office) WITH_OFFICE=1; shift ;;
     --yes|-y) ASSUME_YES=1; shift ;;
@@ -98,6 +103,13 @@ done
 [[ $DB_PORT =~ ^[0-9]+$ ]] || die "--db-port phải là số"
 [[ -z $MEMORY_MAX || $MEMORY_MAX =~ ^[0-9]+$ ]] || die "--memory-max tính bằng MB, vd 700"
 [[ -z $ADMIN_PASSWORD || ${#ADMIN_PASSWORD} -ge 8 ]] || die "--admin-password tối thiểu 8 ký tự"
+[[ $PG_SHARED_BUFFERS =~ ^[0-9]+(kB|MB|GB)$ ]] || die "--pg-shared-buffers dạng 32MB, 64MB, 1GB"
+if [[ -n $TLS_CERT_DIR ]]; then
+  [[ $NO_NGINX == 0 ]] || die "--tls-cert-dir cần nginx (bỏ --no-nginx)"
+  TLS_CERT_DIR="${TLS_CERT_DIR%/}"
+  [[ -r $TLS_CERT_DIR/fullchain.pem && -r $TLS_CERT_DIR/privkey.pem ]] || die "Không thấy $TLS_CERT_DIR/fullchain.pem và privkey.pem"
+  NO_SSL=1   # không xin chứng chỉ riêng — dùng chứng chỉ có sẵn
+fi
 
 APP_USER="$INSTANCE"; BASE_DIR="/opt/$INSTANCE"; ETC_DIR="/etc/$INSTANCE"; DATA_HOME="/var/lib/$INSTANCE"
 REPO_DIR="$BASE_DIR/repo.git"; CONF_FILE="$ETC_DIR/penai-install.conf"
@@ -227,7 +239,7 @@ if [[ $NEW_CLUSTER == 1 ]]; then
   if ! pg_lsclusters -h | awk '{print $1"/"$2}' | grep -qx "$PG_MAJOR/$INSTANCE"; then
     pg_createcluster "$PG_MAJOR" "$INSTANCE" --port "$DB_PORT" >/dev/null
     # cụm phụ trên máy dùng chung: bộ nhớ đệm nhỏ, ít kết nối
-    pg_conftool "$PG_MAJOR" "$INSTANCE" set shared_buffers 64MB
+    pg_conftool "$PG_MAJOR" "$INSTANCE" set shared_buffers "$PG_SHARED_BUFFERS"
     pg_conftool "$PG_MAJOR" "$INSTANCE" set max_connections 40
   fi
   systemctl enable --now "postgresql@$PG_MAJOR-$INSTANCE" >/dev/null 2>&1 || pg_ctlcluster "$PG_MAJOR" "$INSTANCE" start
@@ -322,6 +334,7 @@ else
   warn "Sandbox bubblewrap KHÔNG chạy được trên máy này (VPS chặn user namespace) — agent vẫn chạy lệnh được nhưng KHÔNG cách ly. Cài bổ sung sau: sudo penai install-sandbox"
 fi
 if [[ $NO_NGINX == 1 ]]; then PUBLIC_URL="http://$(hostname -I | awk '{print $1}'):$PORT"
+elif [[ -n $TLS_CERT_DIR ]]; then PUBLIC_URL="https://$DOMAIN"
 elif [[ $NO_SSL == 1 ]]; then PUBLIC_URL="http://$DOMAIN"
 else PUBLIC_URL="https://$DOMAIN"; fi
 if (( MEM_MB >= 3800 )); then CLI_TOTAL=2; else CLI_TOTAL=1; fi
@@ -401,6 +414,11 @@ else
     tpl="$(git --git-dir="$REPO_DIR" show "$SHA:deploy/templates/nginx.conf")"
     tpl="${tpl//\{\{INSTANCE\}\}/$INSTANCE}"; tpl="${tpl//\{\{DOMAIN\}\}/$DOMAIN}"; tpl="${tpl//\{\{PORT\}\}/$PORT}"
     tpl="${tpl//\{\{NGINX_ID\}\}/${INSTANCE//[^a-zA-Z0-9]/_}}"
+    if [[ -n $TLS_CERT_DIR ]]; then
+      # Chứng chỉ có sẵn (vd wildcard): khối chính nghe 443, cổng 80 chỉ chuyển sang https
+      tpl="${tpl/"    listen 80;"$'\n'"    listen [::]:80;"/"    listen 443 ssl;"$'\n'"    listen [::]:443 ssl;"$'\n'"    ssl_certificate $TLS_CERT_DIR/fullchain.pem;"$'\n'"    ssl_certificate_key $TLS_CERT_DIR/privkey.pem;"}"
+      tpl+=$'\n\n'"server {"$'\n'"    listen 80;"$'\n'"    listen [::]:80;"$'\n'"    server_name $DOMAIN;"$'\n'"    return 301 https://\$host\$request_uri;"$'\n'"}"
+    fi
     printf '%s\n' "$tpl" > "$VHOST"
     [[ -n $LINK ]] && ln -sfn "$VHOST" "$LINK"
     if nginx -t >/dev/null 2>&1; then systemctl reload nginx; ok "nginx: $VHOST"

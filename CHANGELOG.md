@@ -4,6 +4,22 @@
 (tăng số LỚN khi có thay đổi phải làm thêm bước thủ công lúc nâng cấp; số VỪA khi thêm tính năng;
 số NHỎ khi sửa lỗi).
 
+## 1.29.0 — 2026-12-18
+
+**Claude (gói Pro/Max) và Antigravity chạy được trên VPS có CPU đời cũ**
+
+- Nhiều VPS giá rẻ dùng kiểu CPU ảo hóa cũ (không có tập lệnh AVX2, có máy thiếu cả SSE4.2, PCLMUL) — Claude Code bản mới và Antigravity CLI không chạy ("Illegal instruction", "missing SSE4.2", "compiled with pclmul"). Nay PenAI tự chạy **bản mới nhất qua bộ giả lập CPU** (qemu-user, tự cài): khởi động chậm hơn vài giây, Claude ~430 MB RAM mỗi tiến trình. Claude không chạy được qua giả lập thì dùng bản cũ 2.1.112 như trước.
+- Máy chạy nhiều bản PenAI: số CLI chạy qua giả lập cùng lúc trên **cả máy** giới hạn bằng số nhân CPU (đổi: biến `PENAI_CLI_EMU_SLOTS`), lượt tới sau chờ.
+- Dashboard → Providers: nút **⚙️ Cài** (máy chưa có CLI) và Chi tiết → **⬆️ Cập nhật** cho Claude và Antigravity — máy chủ tự chọn cách chạy hợp với CPU, không cần SSH. Dòng provider ghi rõ "chạy qua giả lập CPU" / "bản cũ" khi có.
+- `sudo penai doctor` báo Claude / Antigravity đang chạy cách nào và kiểm Antigravity chạy được thật (trước chỉ kiểm có file).
+
+**Cài nhiều bản theo subdomain**
+
+- `install.sh --tls-cert-dir <thư mục>`: dùng chứng chỉ có sẵn (vd wildcard `*.congty.vn`) thay vì xin chứng chỉ cho từng bản. Hướng dẫn xin chứng chỉ wildcard qua Cloudflare: [docs/cai-dat.md](docs/cai-dat.md) mục 4.
+- `install.sh --pg-shared-buffers 32MB`: bộ nhớ đệm nhỏ cho cụm PostgreSQL riêng khi máy chạy nhiều bản.
+
+Cập nhật: `sudo penai update` hoặc Dashboard → Nâng cấp. Máy CPU đời cũ đang dùng Claude 2.1.112 hoặc Antigravity không chạy: sau khi cập nhật, vào Providers → Chi tiết → **Cập nhật** (hoặc `sudo penai install-cli claude`, `sudo penai install-cli agy --force`). Không có migration.
+
 ## 1.28.0 — 2026-12-17
 
 **Nâng cấp ngay trong Dashboard, không cần SSH**

@@ -13,7 +13,7 @@ Script cài đặt tạo lệnh `/usr/local/bin/penai` trên máy chủ. Mọi l
 | `sudo penai logs [-n 200] [--follow]` | Xem nhật ký |
 | `sudo penai doctor` | Kiểm tra sức khỏe: dịch vụ, database, pgvector, sandbox, CLI, nginx, HTTPS, RAM, ổ đĩa |
 | `sudo penai reset-password <email>` | Đặt lại mật khẩu đăng nhập Dashboard |
-| `sudo penai install-cli claude\|agy\|all [--force]` | Cài/nâng cấp Claude Code CLI, Antigravity CLI. Máy có CPU không có AVX2 tự cài Claude Code 2.1.112 (bản mới không chạy được trên CPU đó) |
+| `sudo penai install-cli claude\|agy\|all [--force]` | Cài/nâng cấp Claude Code CLI, Antigravity CLI. Máy có CPU không có AVX2: Claude Code bản mới chạy qua bộ giả lập CPU (qemu-user, tự cài); không được thì cài bản 2.1.112. Quản trị cũng bấm được ở Dashboard → Providers |
 | `sudo penai cli-concurrency [số]` | Xem / đổi số tiến trình Claude chạy cùng lúc (mỗi tiến trình ~220 MB RAM), không cần khởi động lại |
 | `sudo penai install-sandbox` | Cài bổ sung sandbox (bubblewrap) để lệnh agent chạy được cách ly: cài gói còn thiếu, cấp quyền AppArmor riêng cho bubblewrap, thử lại rồi khởi động lại dịch vụ. Máy đã có sandbox thì không làm gì — [cai-dat.md](cai-dat.md) |
 | `sudo penai auto-update on\|off` | Bật/tắt tự cập nhật (`--channel stable\|main`, `--every 1d`) |

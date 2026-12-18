@@ -1197,6 +1197,35 @@ export const INDEX_HTML = `<!doctype html>
       var listEl = $("#pvList");
       listEl.innerHTML = "";
 
+      // Cài / cập nhật CLI (claude | agy) từ Dashboard: máy chủ (dịch vụ root) tự chọn cách chạy hợp
+      // CPU — chạy thẳng, qua giả lập CPU (CPU đời cũ thiếu tập lệnh), Claude còn bản 2.1.112.
+      function cliInstallFlow(cli, label, box, btn, fallbackHtml) {
+        var startedAt = Date.now(), seenBusy = false;
+        if (btn) btn.disabled = true;
+        box.style.display = "";
+        box.innerHTML = '<div class="muted">Đang gửi yêu cầu…</div>';
+        api("/v1/system/cli/" + cli + "/install", { method: "POST" }).then(function () {
+          poll();
+        }).catch(function (e) {
+          if (btn) btn.disabled = false;
+          box.innerHTML = '<div class="err" style="font-size:.85rem">' + esc(e.message) + "</div>" + (fallbackHtml || "");
+        });
+        function poll() {
+          if (location.hash.indexOf("#/providers") !== 0) return;
+          api("/v1/system/cli/" + cli).then(function (j) {
+            var busy = j.pending || j.installing;
+            if (busy) seenBusy = true;
+            var st = j.status || {};
+            if (busy || (!seenBusy && Date.now() - startedAt < 15000)) {
+              box.innerHTML = '<div style="font-size:.88rem">⏳ <b>Đang cài ' + esc(label) + ' cho máy chủ này…</b> Thường 1–3 phút (máy CPU đời cũ phải tải thêm bộ giả lập CPU). Có thể rời trang, việc cài vẫn chạy.</div>';
+              setTimeout(poll, 3000); return;
+            }
+            if (btn) btn.disabled = false;
+            if (st.state === "ok") { toast(label + ": " + (st.message || "đã cài xong")); PAGES.providers(); return; }
+            box.innerHTML = '<div class="err" style="font-size:.85rem">' + esc(st.message || "Cài không thành công") + "</div>" + (fallbackHtml || "");
+          }).catch(function () { setTimeout(poll, 4000); });
+        }
+      }
       function addRow(p, dbRow, offline) {
         var box = el("div", { style: "border-bottom:1px solid var(--border);padding:10px 0" });
         var head = el("div", { "class": "row", style: "justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap" });
@@ -1210,6 +1239,8 @@ export const INDEX_HTML = `<!doctype html>
         } else if (p.kind === "claude-code" || p.kind === "antigravity") {
           if (p.cliInstalled === false) pills += '<span class="pill err">chưa cài CLI</span>';
           else pills += p.loggedIn ? '<span class="pill ok">đã đăng nhập</span>' : '<span class="pill err">chưa đăng nhập</span>';
+          if (p.cliInstalled !== false && p.cliMode === "emu") pills += ' <span class="pill" title="CPU máy chủ thiếu tập lệnh nên CLI chạy qua bộ giả lập CPU — khởi động chậm hơn vài giây">chạy qua giả lập CPU</span>';
+          if (p.cliInstalled !== false && p.cliMode === "legacy") pills += ' <span class="pill" title="CPU máy chủ thiếu AVX2 — đang dùng bản cũ 2.1.112. Bấm Chi tiết → Cập nhật Claude để thử lên bản mới qua giả lập CPU">bản cũ</span>';
         } else if (dbRow) {
           pills += dbRow.hasKey ? '<span class="pill ok">API key</span>' : '<span class="pill err">thiếu key</span>';
         }
@@ -1241,6 +1272,16 @@ export const INDEX_HTML = `<!doctype html>
               lr.appendChild(el("span", { "class": "muted", style: "font-size:.78rem" }, "Token có hạn 1 năm — hết hạn thì đăng nhập lại tại đây."));
             }
             detail.appendChild(lr);
+            if (isAdmin()) {
+              var cliN = p.kind === "claude-code" ? "claude" : "agy";
+              var upRow = el("div", { "class": "row", style: "margin-top:8px;align-items:center;gap:8px" });
+              var upB = el("button", { "class": "ghost sm" }, "⬆️ Cập nhật " + esc(label));
+              var upBox = el("div", { style: "margin-top:6px;display:none" });
+              upB.onclick = function () { cliInstallFlow(cliN, label, upBox, upB); };
+              upRow.appendChild(upB);
+              upRow.appendChild(el("span", { "class": "muted", style: "font-size:.78rem" }, "Phiên bản: " + esc(p.cliVersion || "?") + (p.cliMode === "emu" ? " — chạy qua giả lập CPU, không tự cập nhật" : "")));
+              detail.appendChild(upRow); detail.appendChild(upBox);
+            }
             if (p.kind === "claude-code") {
               var tokRow = el("div", { "class": "row", style: "margin-top:8px" });
               tokRow.innerHTML =
@@ -1261,16 +1302,18 @@ export const INDEX_HTML = `<!doctype html>
           if (p.cliInstalled === false) {
             // Máy chủ chưa có file chạy của CLI: hướng dẫn cài thay vì để bấm đăng nhập rồi lỗi.
             var cliName = p.kind === "claude-code" ? "claude" : "agy";
-            var howB = el("button", { "class": "sm" }, "Cách cài");
-            howB.onclick = function () {
-              toggleDetail(function () {
-                detail.innerHTML =
-                  '<div class="muted" style="font-size:.85rem;line-height:1.6">Máy chủ chưa có công cụ dòng lệnh <code>' + cliName + "</code> của " + esc(label) + ". " +
-                  "Đăng nhập SSH vào máy chủ rồi chạy:<br><code>sudo penai install-cli " + cliName + "</code><br>" +
-                  "(máy cài nhiều bản PenAI thì thêm <code>--instance &lt;tên&gt;</code> sau chữ penai). Cài xong tải lại trang này rồi bấm <b>Đăng nhập</b>.</div>";
-              });
-            };
-            btns.appendChild(howB);
+            var howHtml = '<div class="muted" style="font-size:.85rem;line-height:1.6;margin-top:6px">Máy chủ chưa có công cụ dòng lệnh <code>' + cliName + "</code> của " + esc(label) + ". " +
+              "Đăng nhập SSH vào máy chủ rồi chạy:<br><code>sudo penai install-cli " + cliName + "</code><br>" +
+              "(máy cài nhiều bản PenAI thì thêm <code>--instance &lt;tên&gt;</code> sau chữ penai). Cài xong tải lại trang này rồi bấm <b>Đăng nhập</b>.</div>";
+            if (isAdmin()) {
+              var instB = el("button", { "class": "sm" }, "⚙️ Cài " + esc(label));
+              instB.onclick = function () { cliInstallFlow(cliName, label, detail, instB, howHtml); };
+              btns.appendChild(instB);
+            } else {
+              var howB = el("button", { "class": "sm" }, "Cách cài");
+              howB.onclick = function () { toggleDetail(function () { detail.innerHTML = howHtml; }); };
+              btns.appendChild(howB);
+            }
           } else if (p.loggedIn) {
             var moreB = el("button", { "class": "ghost sm" }, "Chi tiết");
             moreB.onclick = function () { toggleDetail(buildCli); };

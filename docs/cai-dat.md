@@ -67,6 +67,8 @@ Agent có tool `exec` để chạy lệnh (Python, Node, pandoc…). **Sandbox**
 | `--skip-cli` | Không cài Claude Code CLI / Antigravity CLI |
 | `--with-office` | Cài LibreOffice để agent chuyển Word/Excel/PowerPoint sang PDF |
 | `--no-ssl` | Có nginx nhưng không xin HTTPS |
+| `--tls-cert-dir <thư mục>` | Dùng chứng chỉ có sẵn (`fullchain.pem` + `privkey.pem`), vd chứng chỉ wildcard `/etc/letsencrypt/live/congty.vn` — không xin chứng chỉ riêng cho bản này (mục 4) |
+| `--pg-shared-buffers <cỡ>` | Bộ nhớ đệm của cụm PostgreSQL riêng (`--new-pg-cluster`), mặc định `64MB`; máy chạy nhiều bản: `32MB` |
 | `--no-nginx` | Không cấu hình nginx (tự lo reverse proxy) |
 | `--yes` | Không hỏi xác nhận — bắt buộc khi chạy qua SSH không có bàn phím |
 
@@ -79,6 +81,22 @@ Các bản PenAI dùng chung tên role database `penai_app`, mà role PostgreSQL
 ```
 
 Mọi thứ của bản `penai2` tách riêng: user `penai2`, `/opt/penai2`, `/etc/penai2`, `/var/lib/penai2`, dịch vụ `penai2.service`, cụm PostgreSQL `18/penai2`. Lệnh quản trị thêm `--instance penai2`.
+
+**Nhiều bản theo subdomain (vd lớp học `hv01.congty.vn`, `hv02.congty.vn`…)**: xin **một** chứng chỉ wildcard cho `*.congty.vn` rồi mọi bản dùng chung — không phải xin chứng chỉ cho từng bản (Let's Encrypt giới hạn 50 chứng chỉ/tuần mỗi tên miền). Tên miền quản lý ở Cloudflare:
+
+```bash
+sudo apt-get install -y certbot python3-certbot-dns-cloudflare
+# token Cloudflare (mẫu "Edit zone DNS" cho đúng tên miền) — file chỉ root đọc
+sudo install -m 600 /dev/null /root/.secrets/cloudflare.ini   # (tạo thư mục /root/.secrets trước)
+echo 'dns_cloudflare_api_token = <token>' | sudo tee /root/.secrets/cloudflare.ini >/dev/null
+sudo certbot certonly --dns-cloudflare --dns-cloudflare-credentials /root/.secrets/cloudflare.ini \
+  -d congty.vn -d '*.congty.vn' --cert-name congty.vn -m admin@congty.vn --agree-tos -n
+# gia hạn xong tự nạp lại nginx (certbot.timer gia hạn tự động 2 lần/ngày khi còn < 30 ngày)
+printf '#!/bin/sh\nsystemctl reload nginx\n' | sudo tee /etc/letsencrypt/renewal-hooks/deploy/reload-nginx.sh && sudo chmod 755 $_
+# mỗi bản:
+... | sudo bash -s -- --instance hv01 --new-pg-cluster --db-port 5434 --pg-shared-buffers 32MB --memory-max 800 \
+  --domain hv01.congty.vn --tls-cert-dir /etc/letsencrypt/live/congty.vn --email admin@congty.vn --yes
+```
 
 ## 5. Xử lý sự cố khi cài
 
