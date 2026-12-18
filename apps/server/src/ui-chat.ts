@@ -351,7 +351,9 @@ export const CHAT_UI = String.raw`
       function paint() { raf = 0; if (bot && botText) bot.innerHTML = md(splitBotText(botText).text); toBottom(false); }
       function schedule() { if (!raf) raf = requestAnimationFrame(paint); }
       function finish() {
-        if (raf) { cancelAnimationFrame(raf); paint(); }
+        // Luôn vẽ lần cuối: câu trả lời có thể tới nguyên khối ở sự kiện "done" (không có text_delta)
+        if (raf) cancelAnimationFrame(raf);
+        paint();
         if (bot && fullText.trim()) addActs(bot, splitBotText(fullText).text);
         C.ctrl = null; setBusy(false); loadList().then(function () { var s = C.sessions.filter(function (x) { return x.id === C.sessionId; })[0]; if (s) setTitle(s.title); });
       }
@@ -382,7 +384,8 @@ export const CHAT_UI = String.raw`
               else if (ev.type === "saved") { if (ud && ev.files && ev.files.length) { var ua2 = ud.querySelector(".atts") || el("div", { "class": "atts" }); ua2.innerHTML = ev.files.map(function (f) { return fileChip(f.p, f.isImage); }).join(""); if (!ua2.parentNode) ud.appendChild(ua2); } }
               else if (ev.type === "file") { if (!botFiles) botFiles = el("div", { "class": "files" }); botFiles.innerHTML += fileCard(ev); if (!botFiles.parentNode) log.appendChild(botFiles); toBottom(false); }
               else if (ev.type === "done") {
-                if (!botText) { var ft = splitBotText(ev.finalText || "").text; if (ft) { if (!bot) bot = showMsg("bot", ""); botText = ft; fullText = ft; } else if (bot) { bot.remove(); bot = null; } }
+                // Provider trả nguyên khối (Claude / Antigravity khi agent có tool) → vẽ ngay, không chờ hết luồng
+                if (!botText) { var ft = splitBotText(ev.finalText || "").text; if (ft) { if (!bot) bot = showMsg("bot", ""); botText = ft; fullText = ft; schedule(); } else if (bot) { bot.remove(); bot = null; } }
                 if (botFiles) log.appendChild(botFiles);
               }
               else if (ev.type === "error") { if (!bot) bot = showMsg("bot", ""); botText = ""; bot.textContent = "❌ " + ev.message; }
