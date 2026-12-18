@@ -1,4 +1,4 @@
-# Nhận yêu cầu kiểm tra / cập nhật từ Dashboard → Nâng cấp ({{INSTANCE}}).
+# Nhận yêu cầu từ Dashboard ({{INSTANCE}}): kiểm tra / cập nhật (menu Nâng cấp), cài / cập nhật Claude, Antigravity (Providers).
 # Tạo bởi lệnh penai (deploy/templates/dashboard-update.path) — đừng sửa tay.
 # Ứng dụng chỉ tạo file yêu cầu rỗng; việc cập nhật do dịch vụ root bên dưới làm.
 [Unit]
@@ -7,6 +7,8 @@ Description=Yêu cầu cập nhật PenAI từ Dashboard ({{INSTANCE}})
 [Path]
 PathExists={{DATA_HOME}}/.penai-update-check
 PathExists={{DATA_HOME}}/.penai-update-run
+PathExists={{DATA_HOME}}/.penai-install-claude
+PathExists={{DATA_HOME}}/.penai-install-agy
 Unit={{INSTANCE}}-dashboard-update.service
 
 [Install]

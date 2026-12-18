@@ -18,6 +18,12 @@ import { RELEASE } from "./version.js";
 
 const REQ_CHECK = ".penai-update-check";
 const REQ_RUN = ".penai-update-run";
+/** Dashboard → Providers → Cài / Cập nhật CLI: claude (Claude Code), agy (Antigravity). */
+const CLI_NAMES = ["claude", "agy"] as const;
+type CliName = (typeof CLI_NAMES)[number];
+const reqCli = (name: CliName) => `.penai-install-${name}`;
+/** Lượt cài Claude "đang cài" quá lâu thì coi như đã dừng. */
+const CLI_STALE_MS = 30 * 60 * 1000;
 /** Lượt cập nhật "đang chạy" quá lâu (máy tắt giữa chừng…) thì coi như đã dừng. */
 const RUN_STALE_MS = 3 * 60 * 60 * 1000;
 /** Vừa kiểm xong trong khoảng này thì không kiểm lại (tránh bấm liên tục gọi kho mã). */
@@ -68,6 +74,15 @@ async function logTail(dir: string, name: unknown, lines = 12): Promise<string[]
   } finally {
     await fh?.close();
   }
+}
+
+/**
+ * Trạng thái CLI do `penai install-cli <claude|agy>` ghi (cli-<tên>.json): cách chạy
+ * (native | emu = qua giả lập CPU | legacy = Claude 2.1.112 | none), phiên bản, lượt cài gần nhất.
+ */
+export async function readCliStatus(name: "claude" | "agy"): Promise<Json | null> {
+  const d = dirs();
+  return d ? readStatus(d.st, `cli-${name}.json`) : null;
 }
 
 function isRunning(run: Json | null): boolean {
@@ -128,6 +143,49 @@ export function registerSystemUpdateRoutes(app: FastifyInstance, deps: { db: Db 
     const last = Date.parse(String(s.check?.checkedAt ?? ""));
     if (Number.isFinite(last) && Date.now() - last < CHECK_FRESH_MS) return { queued: false, fresh: true };
     await writeFile(join(s.d.req, REQ_CHECK), "");
+    return { queued: true };
+  });
+
+  // Dashboard → Providers → Cài / Cập nhật Claude hoặc Antigravity: máy chủ chọn cách chạy hợp
+  // CPU (chạy thẳng, qua giả lập CPU, Claude còn bản 2.1.112) — xem install_*_cli trong deploy/penai.
+  const cliName = (req: FastifyRequest): CliName | null => {
+    const n = (req.params as { name?: string }).name;
+    return (CLI_NAMES as readonly string[]).includes(n ?? "") ? (n as CliName) : null;
+  };
+
+  app.get("/v1/system/cli/:name", async (req, reply) => {
+    if (!guard(req, reply)) return;
+    const name = cliName(req);
+    if (!name) return reply.code(404).send({ error: "Chỉ có claude hoặc agy" });
+    const s = await state();
+    if (!s.supported) return { supported: false };
+    const st = await readStatus(s.d.st, `cli-${name}.json`);
+    const at = Date.parse(String(st?.at ?? ""));
+    const installing = st?.state === "installing" && Number.isFinite(at) && Date.now() - at < CLI_STALE_MS;
+    return {
+      supported: true,
+      ready: !!s.ready,
+      canInstall: !!s.ready && req.authInfo?.kind === "web",
+      pending: await exists(join(s.d.req, reqCli(name))),
+      installing,
+      status: st,
+    };
+  });
+
+  app.post("/v1/system/cli/:name/install", async (req, reply) => {
+    if (!guard(req, reply)) return;
+    const name = cliName(req);
+    if (!name) return reply.code(404).send({ error: "Chỉ có claude hoặc agy" });
+    if (req.authInfo?.kind !== "web") {
+      return reply.code(403).send({ error: "Cài phải bấm từ Dashboard (đăng nhập bằng tài khoản Quản trị)" });
+    }
+    const s = await state();
+    if (!s.supported || !s.ready) {
+      return reply.code(409).send({ error: `Máy chủ chưa sẵn sàng cài từ Dashboard — chạy trên máy chủ: sudo penai install-cli ${name}` });
+    }
+    if (await exists(join(s.d.req, reqCli(name)))) return { queued: true };
+    await writeFile(join(s.d.req, reqCli(name)), "");
+    await recordAudit(deps.db, req.authCtx, "system.cli_install", { cli: name });
     return { queued: true };
   });
 

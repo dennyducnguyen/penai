@@ -303,7 +303,7 @@ import { CHANNEL_SCOPES } from "./mcp-channel-tools.js";
 import { buildXlsx, type XlsxCell } from "./xlsx.js";
 import { isMcpPublicPath, registerMcpServerRoutes } from "./mcp-server.js";
 import { registerBrowserRoutes } from "./browser-runtime.js";
-import { registerSystemUpdateRoutes } from "./system-update.js";
+import { readCliStatus, registerSystemUpdateRoutes } from "./system-update.js";
 import { registerWorkflowRoutes } from "./workflow-routes.js";
 import { getWorkflowService } from "./workflow-service.js";
 import { registerWsdbRoutes } from "./wsdb-routes.js";
@@ -1389,6 +1389,7 @@ export function buildApp(deps: AppDeps): FastifyInstance {
         /* provider lỗi cấu hình — bỏ qua, hiển thị mặc định */
       }
     }
+    const [claudeCli, agyCli] = await Promise.all([readCliStatus("claude"), readCliStatus("agy")]);
     const list = deps.providers.names(req.authCtx.workspaceId).map((name) => {
       const p = deps.providers.get(name, req.authCtx.workspaceId);
       const info: {
@@ -1397,6 +1398,9 @@ export function buildApp(deps: AppDeps): FastifyInstance {
         loggedIn?: boolean;
         /** Chỉ provider chạy qua CLI (claude-code, antigravity): đã cài file chạy chưa. */
         cliInstalled?: boolean;
+        /** CLI: cách chạy trên máy này (native | emu = qua giả lập CPU | legacy = Claude 2.1.112) + phiên bản. */
+        cliMode?: string;
+        cliVersion?: string;
         email?: string;
         accounts?: Array<{
           alias: string;
@@ -1424,6 +1428,11 @@ export function buildApp(deps: AppDeps): FastifyInstance {
         info.cliInstalled = p.cliInstalled();
         // antigravity: checkAuth chạy trước map; chưa cài CLI thì chắc chắn chưa dùng được
         info.loggedIn = info.cliInstalled && p.status().state === "ok";
+      }
+      const cliSt = p instanceof ClaudeCodeProvider ? claudeCli : p instanceof AntigravityProvider ? agyCli : null;
+      if (cliSt?.state === "ok") {
+        if (typeof cliSt.mode === "string") info.cliMode = cliSt.mode;
+        if (typeof cliSt.version === "string") info.cliVersion = cliSt.version;
       }
       const dbRow = dbByName.get(name);
       if (dbRow?.defaultModel) info.defaultModel = dbRow.defaultModel;
