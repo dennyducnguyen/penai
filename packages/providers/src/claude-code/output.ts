@@ -73,3 +73,70 @@ export function claudeRepairPrompt(reason: string, rejected: string): string {
     JSON.stringify(rejected.slice(0, 12_000)),
   ].join("\n");
 }
+
+/**
+ * Đọc dần chữ Claude viết ra (stream) khi agent có tool: đầu ra là khối JSON
+ * {"action":"reply","text":"..."} hoặc {"action":"tool_call",...}. Chỉ khi chắc
+ * chắn là "reply" mới giải mã dần phần text để người dùng thấy chữ sớm; còn lại
+ * (tool_call, JSON khác thứ tự, chữ thường) thì im lặng — kết quả cuối vẫn do
+ * parseClaudeEnvelope quyết định như trước.
+ */
+const REPLY_PREFIX_RE = /^\s*(?:```(?:json)?\s*)?\{\s*"action"\s*:\s*"reply"\s*,\s*"text"\s*:\s*"/;
+const SIMPLE_ESCAPES: Record<string, string> = { '"': '"', "\\": "\\", "/": "/", b: "\b", f: "\f", n: "\n", r: "\r", t: "\t" };
+
+export class ReplyTextStreamer {
+  private raw = "";
+  private pos = -1; // vị trí đang đọc trong chuỗi text (sau dấu " mở); -1 = chưa xác định
+  private off = false;
+  private ended = false;
+
+  /** Thêm một mẩu chữ thô; trả phần chữ trả lời mới giải mã được ("" nếu chưa có). */
+  push(chunk: string): string {
+    if (this.off || this.ended) return "";
+    this.raw += chunk;
+    if (this.pos < 0) {
+      const m = REPLY_PREFIX_RE.exec(this.raw);
+      if (m) this.pos = m[0].length;
+      else {
+        // Đủ dài mà vẫn không khớp mở đầu "reply" → không phải câu trả lời, thôi đọc
+        const act = /"action"\s*:\s*"([^"]*)"/.exec(this.raw);
+        if (this.raw.length > 200 || (act && act[1] !== "reply") || /^\s*[^\s`{]/.test(this.raw)) this.off = true;
+        return "";
+      }
+    }
+    let out = "";
+    while (this.pos < this.raw.length) {
+      const c = this.raw[this.pos]!;
+      if (c === '"') {
+        this.ended = true;
+        break;
+      }
+      if (c !== "\\") {
+        out += c;
+        this.pos++;
+        continue;
+      }
+      const e = this.raw[this.pos + 1];
+      if (e === undefined) break; // dấu \ ở cuối mẩu — chờ mẩu sau
+      if (e === "u") {
+        const hex = this.raw.slice(this.pos + 2, this.pos + 6);
+        if (hex.length < 4) break;
+        if (!/^[0-9a-fA-F]{4}$/.test(hex)) {
+          this.off = true;
+          break;
+        }
+        out += String.fromCharCode(parseInt(hex, 16));
+        this.pos += 6;
+        continue;
+      }
+      const s = SIMPLE_ESCAPES[e];
+      if (s === undefined) {
+        this.off = true;
+        break;
+      }
+      out += s;
+      this.pos += 2;
+    }
+    return out;
+  }
+}

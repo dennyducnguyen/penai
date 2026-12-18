@@ -4,7 +4,7 @@ import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { logger } from "@penai/shared";
 import { ClaudeCodeProvider } from "../src/claude-code/provider.js";
-import { parseClaudeEnvelope } from "../src/claude-code/output.js";
+import { parseClaudeEnvelope, ReplyTextStreamer } from "../src/claude-code/output.js";
 import type { ChatRequest, StreamEvent } from "../src/types.js";
 
 const toolName = "mcp__google__docs_append_text";
@@ -103,5 +103,23 @@ describe("Claude output repair", () => {
     run.mockImplementationOnce(async () => { during.abort(); return result(invalidTranscript); });
     await expect(provider.chat({ ...req, signal: during.signal })).rejects.toThrow();
     expect(run).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("ReplyTextStreamer (chữ trả lời hiện dần khi agent có tool)", () => {
+  const feed = (chunks: string[]) => {
+    const s = new ReplyTextStreamer();
+    return chunks.map((c) => s.push(c)).join("");
+  };
+  it("giải mã dần phần text của khối reply, kể cả escape bị cắt giữa hai mẩu", () => {
+    const full = JSON.stringify({ action: "reply", text: 'Xin chào "bạn"\nDòng 2 \u00e9 \\ hết' });
+    const chunks = full.match(/.{1,3}/gs)!;
+    expect(feed(chunks)).toBe('Xin chào "bạn"\nDòng 2 \u00e9 \\ hết');
+    expect(feed(["```json\n", '{"action": "reply", "text": "OK', '"}\n```'])).toBe("OK");
+  });
+  it("im lặng với tool_call, JSON khác thứ tự và chữ thường", () => {
+    expect(feed([validCall])).toBe("");
+    expect(feed(['{"text":"a","action":"reply"}'])).toBe("");
+    expect(feed(["Chào bạn, đây là chữ thường"])).toBe("");
   });
 });
