@@ -511,6 +511,125 @@ export class CodexProvider implements Provider {
    * gửi Responses API với tool image_generation + tool_choice ép, đọc SSE
    * lấy item image_generation_call.result (base64).
    */
+  /**
+   * Tìm trên web bằng công cụ web_search phía máy chủ ChatGPT (tài khoản ChatGPT đã
+   * đăng nhập, không cần khóa API). Trả văn bản: kết quả kèm URL + danh sách nguồn.
+   * Xoay vòng tài khoản như tạo ảnh: 429/5xx thì sang tài khoản kế.
+   */
+  async webSearch(query: string, limit = 5, signal?: AbortSignal): Promise<string> {
+    const order = this.accounts.pickOrder();
+    if (!order.length) throw new Error("Chưa đăng nhập ChatGPT — thêm tài khoản trong trang Providers");
+    let lastErr: unknown;
+    for (const acc of order) {
+      this.accounts.acquire(acc.alias);
+      try {
+        const out = await this.webSearchOn(acc.alias, query, limit, signal);
+        this.accounts.markOk(acc.alias);
+        return out;
+      } catch (err) {
+        lastErr = err;
+        const status = (err as { status?: number }).status;
+        if (status === 429 || (typeof status === "number" && status >= 500)) {
+          this.accounts.markThrottled(acc.alias, (err as { retryAfterMs?: number }).retryAfterMs);
+          continue;
+        }
+        throw err;
+      } finally {
+        this.accounts.release(acc.alias);
+      }
+    }
+    throw lastErr;
+  }
+
+  private searchModel: { slug: string; at: number } | null = null;
+  /** Model nhanh cho tìm web: ưu tiên dòng nhỏ (luna/mini) trong danh mục tài khoản được dùng. */
+  private async pickSearchModel(): Promise<string> {
+    if (this.searchModel && Date.now() - this.searchModel.at < 3_600_000) return this.searchModel.slug;
+    let slug = "gpt-5.6-luna";
+    try {
+      const slugs = (await this.listModels()).map((m) => m.slug).filter((s) => !/review/.test(s));
+      slug = slugs.find((s) => /luna/.test(s)) ?? slugs.find((s) => /mini/.test(s)) ?? slugs.find((s) => /terra/.test(s)) ?? slugs[0] ?? slug;
+    } catch {
+      /* không liệt kê được model → dùng mặc định */
+    }
+    this.searchModel = { slug, at: Date.now() };
+    return slug;
+  }
+
+  private async webSearchOn(alias: string, query: string, limit: number, signal?: AbortSignal): Promise<string> {
+    let auth = await this.authFor(alias);
+    const body = {
+      model: await this.pickSearchModel(),
+      stream: true,
+      store: false,
+      instructions:
+        `Dùng công cụ web_search tìm trên web rồi trả về tối đa ${limit} kết quả liên quan nhất, mỗi kết quả: tiêu đề, URL, 1–3 câu tóm tắt đúng nội dung trang. ` +
+        "Viết bằng ngôn ngữ của câu hỏi. Chỉ dùng thông tin tìm được, không bịa; không tìm thấy thì nói rõ.",
+      input: [{ role: "user", content: [{ type: "input_text", text: query }] }],
+      tools: [{ type: "web_search" }],
+    };
+    const doFetch = (a: CodexAuth) =>
+      fetch(CODEX_API, {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${a.accessToken}`,
+          "chatgpt-account-id": a.accountId,
+          "openai-beta": "responses=experimental",
+          originator: "codex_cli_rs",
+          session_id: randomUUID(),
+          "content-type": "application/json",
+          accept: "text/event-stream",
+        },
+        body: JSON.stringify(body),
+        signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(120_000)]) : AbortSignal.timeout(120_000),
+      });
+    let res = await doFetch(auth);
+    if (res.status === 401) {
+      auth = await this.authFor(alias, true);
+      res = await doFetch(auth);
+    }
+    if (!res.ok || !res.body) {
+      const text = await res.text().catch(() => "");
+      const err = new Error(`Codex tìm web lỗi ${res.status}: ${text.slice(0, 300)}`) as Error & { status: number; retryAfterMs?: number };
+      err.status = res.status;
+      const ra = Number(res.headers.get("retry-after"));
+      if (Number.isFinite(ra) && ra > 0) err.retryAfterMs = ra * 1000;
+      throw err;
+    }
+    let out = "";
+    const urls: string[] = [];
+    let failed = "";
+    const decoder = new TextDecoder();
+    let buffer = "";
+    const handle = (line: string) => {
+      if (!line.startsWith("data: ")) return;
+      let ev: { type?: string; delta?: string; annotation?: { url?: string }; response?: { error?: { message?: string } } };
+      try {
+        ev = JSON.parse(line.slice(6)) as typeof ev;
+      } catch {
+        return;
+      }
+      if (ev.type === "response.output_text.delta" && ev.delta) out += ev.delta;
+      else if (ev.type === "response.output_text.annotation.added" && ev.annotation?.url) {
+        const u = ev.annotation.url.replace(/[?&]utm_source=openai$/, "");
+        if (!urls.includes(u)) urls.push(u);
+      } else if (ev.type === "response.failed" || ev.type === "error") failed = ev.response?.error?.message ?? "lỗi không rõ";
+    };
+    for await (const chunk of res.body as unknown as AsyncIterable<Uint8Array>) {
+      buffer += decoder.decode(chunk, { stream: true });
+      let i;
+      while ((i = buffer.indexOf("\n")) >= 0) {
+        handle(buffer.slice(0, i).trim());
+        buffer = buffer.slice(i + 1);
+      }
+    }
+    handle(buffer.trim());
+    if (failed && !out) throw new Error(`Codex tìm web lỗi: ${failed}`);
+    out = out.replace(/\?utm_source=openai/g, "").trim();
+    if (!out) throw new Error("Codex tìm web không trả kết quả");
+    return urls.length ? `${out}\n\nNguồn:\n${urls.map((u) => `- ${u}`).join("\n")}` : out;
+  }
+
   async generateImage(req: {
     prompt: string;
     size?: string;

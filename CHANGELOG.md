@@ -4,7 +4,13 @@
 (tăng số LỚN khi có thay đổi phải làm thêm bước thủ công lúc nâng cấp; số VỪA khi thêm tính năng;
 số NHỎ khi sửa lỗi).
 
-## 1.29.1 — 2026-12-18
+## 1.30.0 — 2026-12-18
+
+**Agent tìm được trên web thật**
+
+- Công cụ `web_search` trước đây chỉ gọi DuckDuckGo Instant Answer — chỉ có tóm tắt kiểu Wikipedia, tìm công ty / sản phẩm / tin tức thường ra rỗng. Nay agent tìm bằng **chính tài khoản đã đăng nhập ở Providers**: ChatGPT (công cụ tìm web của OpenAI — kết quả tốt, kèm URL nguồn) trước, Claude (WebSearch của Claude Code) dự phòng. Không cần khóa API riêng. Chưa đăng nhập tài khoản nào thì vẫn dùng DuckDuckGo như cũ.
+
+**Khác**
 
 - Tạo / cấu hình agent và model dự phòng: ô chọn provider **chỉ hiện provider đã kết nối** — ChatGPT, Claude, Antigravity đã đăng nhập (Claude/Antigravity đã cài CLI) và provider API key đã thêm. Chưa kết nối gì thì hiện lời nhắc vào Providers. Agent cũ đang dùng provider chưa kết nối vẫn giữ lựa chọn đó (ghi "chưa kích hoạt").
 

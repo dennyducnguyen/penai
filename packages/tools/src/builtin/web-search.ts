@@ -7,13 +7,16 @@ const schema = z.object({
 });
 
 /**
- * Tìm kiếm web. Dùng provider `webSearch` trong ToolContext nếu có cấu hình
- * (vd Brave API); nếu không thì fallback DuckDuckGo Instant Answer (miễn phí,
- * không cần key) — chỉ trả abstract, phù hợp tra cứu nhanh.
+ * Tìm kiếm web. Dùng `webSearch` trong ToolContext nếu có — PenAI gắn tài khoản
+ * ChatGPT (công cụ web_search phía OpenAI) hoặc Claude (WebSearch của Claude Code)
+ * đã đăng nhập (apps/server/src/agent-runtime.ts). Không có thì fallback DuckDuckGo
+ * Instant Answer (miễn phí, không cần key) — chỉ có tóm tắt kiểu Wikipedia.
  */
 export const webSearchTool: ToolHandler<typeof schema> = {
   name: "web_search",
-  description: "Tìm kiếm thông tin trên web.",
+  description:
+    "Tìm kiếm thông tin trên web (như Google): trả về các kết quả liên quan kèm URL và tóm tắt. " +
+    "Cần đọc kỹ một trang thì dùng tiếp http_fetch / browser với URL đó.",
   schema,
   async execute(args, toolCtx) {
     if (toolCtx.webSearch) {

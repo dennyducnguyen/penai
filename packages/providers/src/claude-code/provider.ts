@@ -601,6 +601,24 @@ export class ClaudeCodeProvider implements Provider {
     return { content: text || null, toolCalls: [], stopReason: "end", usage };
   }
 
+  /** Đã cài CLI và đã đăng nhập → dùng được (tìm web, chat). */
+  usable(): boolean {
+    return this.cliInstalled() && this.status().state === "ok";
+  }
+
+  /** Tìm trên web bằng công cụ WebSearch của Claude Code (tài khoản Claude đã đăng nhập). */
+  async webSearch(query: string, limit = 5, signal?: AbortSignal): Promise<string> {
+    const prompt =
+      `Tìm trên web: ${query}\n\nTrả về tối đa ${limit} kết quả liên quan nhất, mỗi kết quả: tiêu đề, URL, 1–3 câu tóm tắt đúng nội dung trang. ` +
+      "Viết bằng ngôn ngữ của câu hỏi. Chỉ dùng thông tin tìm được, không bịa; không tìm thấy thì nói rõ.";
+    const args = ["-p", prompt, "--model", "haiku", "--tools", "WebSearch", "--allowedTools", "WebSearch", "--max-turns", "4", "--output-format", "json"];
+    const { stdout, stderr, code } = await this.run(args, 120_000, signal);
+    const result = parseClaudeResult(stdout);
+    if (!result) throw new Error(this.authError(stderr + stdout) ?? `Claude tìm web lỗi (exit ${code}): ${(stderr || stdout).slice(0, 300)}`);
+    if (result.is_error) throw new Error(this.authError(result.result ?? "") ?? `Claude tìm web lỗi: ${result.result ?? ""}`);
+    return (result.result ?? "").trim() || "Không tìm thấy kết quả.";
+  }
+
   async *chatStream(req: ChatRequest): AsyncIterable<StreamEvent> {
     // Có tools → đầu ra là khối JSON (gọi tool hoặc trả lời). Chạy như chat() nhưng
     // đẩy dần chữ của khối "reply" ra ngay — người dùng thấy chữ sớm thay vì chờ hết.

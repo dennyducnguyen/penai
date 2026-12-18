@@ -69,6 +69,7 @@ import {
 } from "@penai/core";
 import {
   AntigravityProvider,
+  ClaudeCodeProvider,
   CodexProvider,
   FallbackProvider,
   HoiaiProvider,
@@ -783,6 +784,49 @@ return res.text || "(agent không trả về nội dung)";
     }
   }
 
+  // Tìm web (tool web_search): dùng chính tài khoản đã đăng nhập — ChatGPT (công cụ
+  // web_search phía OpenAI) trước, Claude (WebSearch của Claude Code) dự phòng. Không có
+  // thì tool tự dùng DuckDuckGo Instant Answer (chỉ có tóm tắt kiểu Wikipedia).
+  let webSearch: AgentLoopDeps["webSearch"] | undefined;
+  if (tools.has("web_search")) {
+    const backends: Array<{ name: string; prio: number; run: (q: string, n: number) => Promise<string> }> = [];
+    for (const name of rt.providers.names(ctx.workspaceId)) {
+      let p: unknown;
+      try {
+        p = rt.providers.get(name, ctx.workspaceId);
+      } catch {
+        continue;
+      }
+      if (p instanceof CodexProvider && p.listAccounts().length) {
+        const codex = p;
+        backends.push({ name, prio: 0, run: (q, n) => codex.webSearch(q, n) });
+      } else if (p instanceof ClaudeCodeProvider && p.usable()) {
+        const claude = p;
+        backends.push({ name, prio: 1, run: (q, n) => claude.webSearch(q, n) });
+      }
+    }
+    backends.sort((a, b) => a.prio - b.prio);
+    if (backends.length) {
+      const gate = rt.gate;
+      webSearch = async (query, limit) => {
+        const errors: string[] = [];
+        for (const be of backends) {
+          try {
+            return gate
+              ? await gate.run(be.name, () => be.run(query, limit), {
+                  ...(opts.gateBucket ? { bucket: opts.gateBucket } : {}),
+                  priority: opts.gatePriority ?? (opts.sourceKind === "api" ? 1 : 0),
+                })
+              : await be.run(query, limit);
+          } catch (err) {
+            errors.push(`${be.name}: ${(err as Error).message}`);
+          }
+        }
+        throw new Error(`Không tìm được trên web — ${errors.join("; ")}`);
+      };
+    }
+  }
+
   // Trình duyệt (tool browser): phiên theo agent + người đang chat, mang cookie
   // của hồ sơ trình duyệt gán cho agent. Chỉ dựng khi tool browser còn bật.
   const browser = tools.has("browser")
@@ -817,6 +861,7 @@ return res.text || "(agent không trả về nội dung)";
     ...(libraryTrash ? { libraryTrash } : {}),
     execSandbox,
     ...(generateImage ? { generateImage } : {}),
+    ...(webSearch ? { webSearch } : {}),
     ...(opts.attachFile ? { attachFile: opts.attachFile } : {}),
     ...(opts.approvalCard ? { approvalCard: opts.approvalCard } : {}),
     ...(opts.userKey ? { userKey: opts.userKey } : {}),
