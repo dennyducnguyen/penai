@@ -8,7 +8,7 @@ số NHỎ khi sửa lỗi).
 
 **Claude (gói Pro/Max) và Antigravity chạy được trên VPS có CPU đời cũ**
 
-- Nhiều VPS giá rẻ dùng kiểu CPU ảo hóa cũ (không có tập lệnh AVX2, có máy thiếu cả SSE4.2, PCLMUL) — Claude Code bản mới và Antigravity CLI không chạy ("Illegal instruction", "missing SSE4.2", "compiled with pclmul"). Nay PenAI tự chạy **bản mới nhất qua bộ giả lập CPU** (qemu-user, tự cài): khởi động chậm hơn vài giây, Claude ~430 MB RAM mỗi tiến trình. Claude không chạy được qua giả lập thì dùng bản cũ 2.1.112 như trước.
+- Nhiều VPS giá rẻ dùng kiểu CPU ảo hóa cũ (không có tập lệnh AVX2, có máy thiếu cả SSE4.2, PCLMUL) — Claude Code bản mới và Antigravity CLI không chạy ("Illegal instruction", "missing SSE4.2", "compiled with pclmul"). Nay PenAI tự chạy **bản mới nhất qua bộ giả lập CPU** (qemu-user, tự cài). Cái giá (đo trên VPS 6 nhân kvm64): mỗi lần gọi Claude **~13 giây mới ra chữ đầu** (chạy thẳng chỉ vài giây), ~15 giây CPU và ~600–700 MB RAM — hợp dùng vừa phải; lớp đông người dùng Claude cùng lúc nên thuê VPS có AVX2 (`grep -c avx2 /proc/cpuinfo` > 0). Trần RAM (`--memory-max`) nên ≥ 1400 MB khi Claude chạy qua giả lập. Claude không chạy được qua giả lập thì dùng bản cũ 2.1.112 như trước.
 - Máy chạy nhiều bản PenAI: số CLI chạy qua giả lập cùng lúc trên **cả máy** giới hạn bằng số nhân CPU (đổi: biến `PENAI_CLI_EMU_SLOTS`), lượt tới sau chờ.
 - Dashboard → Providers: nút **⚙️ Cài** (máy chưa có CLI) và Chi tiết → **⬆️ Cập nhật** cho Claude và Antigravity — máy chủ tự chọn cách chạy hợp với CPU, không cần SSH. Dòng provider ghi rõ "chạy qua giả lập CPU" / "bản cũ" khi có.
 - `sudo penai doctor` báo Claude / Antigravity đang chạy cách nào và kiểm Antigravity chạy được thật (trước chỉ kiểm có file).
