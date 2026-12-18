@@ -481,6 +481,9 @@ createServer(async (req, res) => {
     return json({
       providers: [
         { name: "codex", kind: "codex", loggedIn: true, accounts: [{ alias: "a1", email: "a@example.com", status: "ok", inFlight: 0 }] },
+        // chưa đăng nhập / chưa cài CLI → không hiện trong bộ chọn provider của agent
+        { name: "claude-code", kind: "claude-code", loggedIn: false, cliInstalled: true, cliMode: "emu", cliVersion: "2.1.352" },
+        { name: "antigravity", kind: "antigravity", loggedIn: false, cliInstalled: false },
         ...providerRows.map((r) => ({ name: r.name, kind: "llm", supportsEmbedding: true })),
       ],
     });

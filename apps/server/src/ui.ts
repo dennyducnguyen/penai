@@ -725,9 +725,35 @@ export const INDEX_HTML = `<!doctype html>
         $(modelSel, root).innerHTML = '<option value="">(provider không liệt kê model — gõ tay)</option>';
       });
     }
+    // Chỉ liệt kê provider dùng được: ChatGPT/Claude/Antigravity đã đăng nhập (Claude/Antigravity
+    // còn phải có CLI), provider API key đã thêm. Agent đang dùng provider chưa kích hoạt thì vẫn
+    // giữ provider đó trong danh sách (ghi chú) để mở Cấu hình không làm mất lựa chọn cũ.
+    function providerReady(p) {
+      if (p.kind === "codex") return !!p.loggedIn;
+      if (p.kind === "claude-code" || p.kind === "antigravity") return p.cliInstalled !== false && !!p.loggedIn;
+      return true;
+    }
+    var PROV_LABEL = { codex: "ChatGPT", "claude-code": "Claude", antigravity: "Antigravity" };
     api("/v1/providers").then(function (j) {
-      $(provSel, root).innerHTML = j.providers.map(function (p) { return "<option>" + esc(p.name) + "</option>"; }).join("");
-      if (initial && initial.provider) $(provSel, root).value = initial.provider;
+      var cur = initial && initial.provider;
+      var list = j.providers.filter(function (p) { return providerReady(p) || p.name === cur; });
+      var sel = $(provSel, root);
+      if (!list.length) {
+        sel.innerHTML = '<option value="">— chưa kết nối AI nào —</option>';
+        $(modelSel, root).innerHTML = '<option value="">(vào Providers để kết nối)</option>';
+        var row = sel.parentNode;
+        if (row && row.parentNode && !root.querySelector(".pv-none-hint")) {
+          var hint = el("div", { "class": "pv-none-hint err", style: "font-size:.82rem;margin-top:4px" },
+            'Chưa kết nối AI nào. Vào <a href="#/providers">Providers</a> đăng nhập ChatGPT / Claude hoặc thêm provider API key, rồi tạo agent.');
+          row.parentNode.insertBefore(hint, row.nextSibling);
+        }
+        return;
+      }
+      sel.innerHTML = list.map(function (p) {
+        var lb = PROV_LABEL[p.kind] && PROV_LABEL[p.kind].toLowerCase() !== p.name ? " — " + PROV_LABEL[p.kind] : "";
+        return '<option value="' + esc(p.name) + '">' + esc(p.name) + esc(lb) + (providerReady(p) ? "" : " (chưa kích hoạt)") + "</option>";
+      }).join("");
+      if (cur) sel.value = cur;
       if (initial && initial.model) $(freeInput, root).value = initial.model;
       loadModels(true);
     });

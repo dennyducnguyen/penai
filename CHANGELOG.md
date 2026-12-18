@@ -4,6 +4,12 @@
 (tăng số LỚN khi có thay đổi phải làm thêm bước thủ công lúc nâng cấp; số VỪA khi thêm tính năng;
 số NHỎ khi sửa lỗi).
 
+## 1.29.1 — 2026-12-18
+
+- Tạo / cấu hình agent và model dự phòng: ô chọn provider **chỉ hiện provider đã kết nối** — ChatGPT, Claude, Antigravity đã đăng nhập (Claude/Antigravity đã cài CLI) và provider API key đã thêm. Chưa kết nối gì thì hiện lời nhắc vào Providers. Agent cũ đang dùng provider chưa kết nối vẫn giữ lựa chọn đó (ghi "chưa kích hoạt").
+
+Cập nhật: `sudo penai update` hoặc Dashboard → Nâng cấp. Không có migration.
+
 ## 1.29.0 — 2026-12-18
 
 **Claude (gói Pro/Max) và Antigravity chạy được trên VPS có CPU đời cũ**
