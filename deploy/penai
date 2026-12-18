@@ -431,8 +431,9 @@ cmd_reset_password() {
 CLAUDE_LEGACY_VERSION="2.1.112"
 CLAUDE_LEGACY_MARK="penai-claude-legacy"
 # CPU thiếu tập lệnh (AVX2, SSE4.2, PCLMUL…) mà vẫn muốn bản mới: chạy đúng file chính
-# thức qua bộ giả lập CPU qemu-user (QEMU ≥ 7.2 giả lập được SSE4.2/AVX2). Khởi động chậm
-# hơn vài giây và tốn CPU hơn. Thứ tự chọn — Claude: chạy thẳng → giả lập → 2.1.112;
+# thức qua bộ giả lập CPU qemu-user (QEMU ≥ 7.2 giả lập được SSE4.2/AVX2). Đo trên VPS
+# kvm64 6 nhân (18/12/2026): mỗi lần gọi Claude ~13 giây mới ra chữ đầu, ~15 giây CPU,
+# ~600–700 MB RAM — dùng được nhưng nặng. Thứ tự chọn — Claude: chạy thẳng → giả lập → 2.1.112;
 # Antigravity (agy): chạy thẳng → giả lập.
 CLI_EMU_MARK="penai-cli-emu"
 CLAUDE_DL_BASE="https://downloads.claude.ai/claude-code-releases"
@@ -561,7 +562,11 @@ install_claude_cli() {
   fi
   warn "CPU của máy chủ thiếu tập lệnh (AVX2) mà Claude Code bản mới cần — chạy bản mới qua bộ giả lập CPU (qemu-user)."
   if claude_emu_install; then
-    cli_status claude ok "Claude Code chạy qua giả lập CPU (CPU máy chủ thiếu AVX2) — khởi động chậm hơn vài giây"
+    cli_status claude ok "Claude Code chạy qua giả lập CPU (CPU máy chủ thiếu AVX2) — mỗi lần gọi chậm hơn khoảng 10 giây"
+    warn "Qua giả lập, mỗi lần gọi Claude mất ~13 giây mới ra chữ đầu và ~600–700 MB RAM."
+    if [[ -n $MEMORY_MAX ]] && (( MEMORY_MAX < 1400 )); then
+      warn "Dịch vụ đang giới hạn ${MEMORY_MAX} MB RAM — thấp với Claude chạy qua giả lập (nên ≥ 1400 MB, hoặc chỉ cho 1 Claude chạy cùng lúc: sudo penai cli-concurrency 1)"
+    fi
     return 0
   fi
   warn "Không chạy được Claude Code bản mới qua giả lập — dùng bản $CLAUDE_LEGACY_VERSION."
