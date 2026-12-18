@@ -11,7 +11,7 @@ import type {
   StreamEvent,
   ToolDefinition,
 } from "../types.js";
-import { ClaudeOutputError, claudeRepairPrompt, parseClaudeEnvelope } from "./output.js";
+import { ClaudeOutputError, claudeRepairPrompt, parseClaudeEnvelope, ReplyTextStreamer } from "./output.js";
 import { resolveCliCommand } from "../cli-path.js";
 
 /**
@@ -421,6 +421,15 @@ export class ClaudeCodeProvider implements Provider {
   }
 
   async chat(req: ChatRequest): Promise<ChatResponse> {
+    return this.chatWithReplyStream(req);
+  }
+
+  /**
+   * Như chat(); có onText thì lượt đầu chạy CLI ở chế độ stream-json và đẩy dần phần
+   * chữ trả lời (khối {"action":"reply","text":...}) ra onText. Lượt sửa định dạng
+   * (repair) không stream — kết quả cuối vẫn do parseClaudeEnvelope quyết định.
+   */
+  private async chatWithReplyStream(req: ChatRequest, onText?: (text: string) => void): Promise<ChatResponse> {
     const maxRepairs = 2;
     const deadline = Date.now() + 300_000;
     const usage = { inputTokens: 0, outputTokens: 0 };
@@ -430,10 +439,28 @@ export class ClaudeCodeProvider implements Provider {
       req.signal?.throwIfAborted();
       const remainingMs = deadline - Date.now();
       if (remainingMs <= 0) throw new Error("Claude đã hết thời gian xử lý và sửa định dạng phản hồi. Vui lòng thử lại.");
-      const built = this.buildArgs(nextReq, false, resume);
+      const live = !!onText && attempt === 0;
+      const built = this.buildArgs(nextReq, live, resume);
+      const streamer = live ? new ReplyTextStreamer() : null;
+      const onLine = streamer
+        ? (line: string) => {
+            if (!line.startsWith("{")) return;
+            let ev: { type?: string; event?: { type?: string; delta?: { type?: string; text?: string } } };
+            try {
+              ev = JSON.parse(line) as typeof ev;
+            } catch {
+              return;
+            }
+            const d = ev.type === "stream_event" ? ev.event : undefined;
+            if (d?.type === "content_block_delta" && d.delta?.type === "text_delta" && d.delta.text) {
+              const t = streamer.push(d.delta.text);
+              if (t) onText!(t);
+            }
+          }
+        : undefined;
       let stdout: string, stderr: string, code: number | null;
       try {
-        ({ stdout, stderr, code } = await this.run(built.args, remainingMs, req.signal, built.stdinData));
+        ({ stdout, stderr, code } = await this.run(built.args, remainingMs, req.signal, built.stdinData, onLine));
       } finally {
         built.cleanup();
       }
@@ -575,10 +602,39 @@ export class ClaudeCodeProvider implements Provider {
   }
 
   async *chatStream(req: ChatRequest): AsyncIterable<StreamEvent> {
-    // Có tools → cần envelope JSON nguyên khối
+    // Có tools → đầu ra là khối JSON (gọi tool hoặc trả lời). Chạy như chat() nhưng
+    // đẩy dần chữ của khối "reply" ra ngay — người dùng thấy chữ sớm thay vì chờ hết.
     if (req.tools?.length) {
-      const response = await this.chat(req);
-      yield { type: "done", response };
+      const pending: string[] = [];
+      let wake: (() => void) | null = null;
+      let settled = false;
+      let response: ChatResponse | undefined;
+      let failure: unknown;
+      const job = this.chatWithReplyStream(req, (t) => {
+        pending.push(t);
+        wake?.();
+      }).then(
+        (r) => {
+          response = r;
+        },
+        (e: unknown) => {
+          failure = e;
+        },
+      ).finally(() => {
+        settled = true;
+        wake?.();
+      });
+      while (true) {
+        while (pending.length) yield { type: "text_delta", text: pending.shift()! };
+        if (settled) break;
+        await new Promise<void>((resolve) => {
+          wake = resolve;
+        });
+        wake = null;
+      }
+      await job;
+      if (failure) throw failure;
+      yield { type: "done", response: response! };
       return;
     }
     const built = this.buildArgs(req, true);
@@ -681,6 +737,7 @@ export class ClaudeCodeProvider implements Provider {
     timeoutMs: number,
     signal?: AbortSignal,
     stdinData?: string,
+    onLine?: (line: string) => void,
   ): Promise<{ stdout: string; stderr: string; code: number | null }> {
     return new Promise((resolve, reject) => {
       const child = spawn(this.command, args, {
@@ -698,8 +755,22 @@ export class ClaudeCodeProvider implements Provider {
       const timer = setTimeout(() => child.kill(), timeoutMs);
       const onAbort = () => child.kill();
       signal?.addEventListener("abort", onAbort, { once: true });
+      let pendingLine = "";
       child.stdout?.on("data", (c: Buffer) => {
-        stdout += c.toString("utf8");
+        const s = c.toString("utf8");
+        stdout += s;
+        if (!onLine) return;
+        pendingLine += s;
+        let idx;
+        while ((idx = pendingLine.indexOf("\n")) !== -1) {
+          const line = pendingLine.slice(0, idx).trim();
+          pendingLine = pendingLine.slice(idx + 1);
+          try {
+            onLine(line);
+          } catch {
+            /* lỗi khi đẩy chữ không được làm hỏng lượt gọi */
+          }
+        }
       });
       child.stderr?.on("data", (c: Buffer) => {
         stderr += c.toString("utf8");

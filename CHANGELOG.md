@@ -13,6 +13,11 @@ số NHỎ khi sửa lỗi).
 - Dashboard → Providers: nút **⚙️ Cài** (máy chưa có CLI) và Chi tiết → **⬆️ Cập nhật** cho Claude và Antigravity — máy chủ tự chọn cách chạy hợp với CPU, không cần SSH. Dòng provider ghi rõ "chạy qua giả lập CPU" / "bản cũ" khi có.
 - `sudo penai doctor` báo Claude / Antigravity đang chạy cách nào và kiểm Antigravity chạy được thật (trước chỉ kiểm có file).
 
+**Chat với agent dùng Claude**
+
+- Sửa lỗi Chat treo ở "Đang trả lời…" (tải lại trang mới thấy câu trả lời) khi agent có tool dùng Claude hoặc Antigravity — câu trả lời tới nguyên khối nhưng giao diện không vẽ ra.
+- Agent có tool dùng Claude: chữ trả lời **hiện dần** như các provider khác, không phải chờ Claude viết xong cả câu.
+
 **Cài nhiều bản theo subdomain**
 
 - `install.sh --tls-cert-dir <thư mục>`: dùng chứng chỉ có sẵn (vd wildcard `*.congty.vn`) thay vì xin chứng chỉ cho từng bản. Hướng dẫn xin chứng chỉ wildcard qua Cloudflare: [docs/cai-dat.md](docs/cai-dat.md) mục 4.
