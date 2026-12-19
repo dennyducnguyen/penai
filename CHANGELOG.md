@@ -4,6 +4,14 @@
 (tăng số LỚN khi có thay đổi phải làm thêm bước thủ công lúc nâng cấp; số VỪA khi thêm tính năng;
 số NHỎ khi sửa lỗi).
 
+## 1.31.2 — 2026-12-19
+
+- **Cài nhiều bản PenAI trên một máy không còn trùng cổng.** Trình cài trước đây chỉ tránh cổng đang có chương trình nghe, nên nếu một bản PenAI đang tắt thì bản cài sau lấy đúng cổng của nó; khi cả hai cùng bật, một bản không khởi động được và tên miền của nó mở ra bản kia. Nay trình cài đọc cổng đã khai của mọi bản trên máy; `--port` trùng thì báo rõ và dừng.
+
+Máy chỉ có một bản PenAI: không ảnh hưởng. Máy nhiều bản: kiểm bằng `grep -H ^PORT= /etc/*/penai-install.conf`, không được có hai dòng cùng cổng.
+
+Cập nhật: `sudo penai update` hoặc Dashboard → Nâng cấp. Không có migration.
+
 ## 1.31.1 — 2026-12-19
 
 - **ChatGPT hết hạn mức: báo lỗi dễ hiểu.** Trước đây người dùng thấy nguyên JSON tiếng Anh (`usage_limit_reached`…) và tưởng PenAI hỏng. Nay: *"Codex API lỗi 429: tài khoản ChatGPT đã đạt giới hạn sử dụng (giới hạn theo phiên 5 giờ, gói plus). ChatGPT mở lại lúc 11:36 19/12 (khoảng 4 giờ 13 phút nữa). Bạn cần đợi tới lúc ChatGPT mở lại, hoặc thêm tài khoản ChatGPT khác ở Providers…"* kèm link [hướng dẫn](https://help.penai.vn/provider/#het-han-muc-chatgpt). Áp dụng cho chat, tạo ảnh và tìm web; giờ theo múi giờ cấu hình của PenAI.

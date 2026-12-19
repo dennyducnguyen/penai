@@ -151,9 +151,23 @@ if [[ -z $(swapon --show --noheadings 2>/dev/null) ]] && (( MEM_MB < 4000 )); th
 fi
 # cài lại sau lần dở dang: giữ đúng cổng đã ghi
 [[ -z $PORT && -f $CONF_FILE ]] && PORT="$(sed -n 's/^PORT=//p' "$CONF_FILE")"
+# Cổng bản PenAI khác trên máy đã khai — tính cả bản đang TẮT (chỉ xem cổng đang nghe thì hai bản trùng cổng
+# khi bản kia bật lại: tên miền của người này mở ra PenAI của người khác).
+port_declared_by() { # port_declared_by <cổng> → tên bản khác đã khai cổng này
+  local f i
+  for f in /etc/*/penai-install.conf; do
+    [[ -f $f ]] || continue
+    i="$(basename "$(dirname "$f")")"
+    [[ $i != "$INSTANCE" ]] && grep -qx "PORT=$1" "$f" && { echo "$i"; return 0; }
+  done
+  return 0
+}
+if [[ -n $PORT && -n $(port_declared_by "$PORT") ]]; then
+  die "Cổng $PORT đã thuộc bản PenAI \"$(port_declared_by "$PORT")\" trên máy này — chọn --port khác"
+fi
 if [[ -z $PORT ]]; then
   PORT=18800
-  while [[ -n $(ss -ltnH "sport = :$PORT") ]]; do PORT=$((PORT + 10)); done
+  while [[ -n $(ss -ltnH "sport = :$PORT") || -n $(port_declared_by "$PORT") ]]; do PORT=$((PORT + 10)); done
 elif [[ -n $(ss -ltnH "sport = :$PORT") ]] && ! systemctl is-active --quiet "$INSTANCE"; then
   die "Cổng $PORT đang có chương trình khác dùng — chọn --port khác"
 fi

@@ -56,7 +56,7 @@ Agent có tool `exec` để chạy lệnh (Python, Node, pandoc…). **Sandbox**
 | `--email <email>` | Email tài khoản quản trị + email đăng ký chứng chỉ HTTPS (bắt buộc) |
 | `--admin-password <mk>` | Tự đặt mật khẩu quản trị (mặc định sinh ngẫu nhiên) |
 | `--instance <tên>` | Tên bản cài (mặc định `penai`) — dùng khi cài nhiều bản trên một máy |
-| `--port <cổng>` | Cổng nội bộ của ứng dụng (mặc định: cổng trống đầu tiên từ 18800) |
+| `--port <cổng>` | Cổng nội bộ của ứng dụng (mặc định: cổng trống đầu tiên từ 18800, bỏ qua cổng bản PenAI khác trên máy đã khai — kể cả bản đang tắt) |
 | `--db-port <cổng>` | Cổng PostgreSQL (mặc định 5432) |
 | `--new-pg-cluster` | Tạo cụm PostgreSQL riêng (máy đã có một bản PenAI khác) |
 | `--repo <url>` | Kho mã nguồn khác (vd bản fork của bạn) |
