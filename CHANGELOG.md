@@ -4,6 +4,13 @@
 (tăng số LỚN khi có thay đổi phải làm thêm bước thủ công lúc nâng cấp; số VỪA khi thêm tính năng;
 số NHỎ khi sửa lỗi).
 
+## 1.31.0 — 2026-12-19
+
+- **Tạo ảnh dựa trên ảnh đính kèm qua ChatGPT (Codex) giữ đúng người / sản phẩm.** Trước đây yêu cầu gửi ChatGPT luôn ở chế độ "vẽ mới", nên model chỉ nhìn ảnh tham chiếu rồi vẽ lại từ đầu: ra người khác (giống kiểu tóc, kính nhưng không phải người trong ảnh). Nay có ảnh tham chiếu thì dùng chế độ "sửa trên ảnh gốc". Thử thật: cùng một chân dung, cách cũ ra người khác, cách mới giữ đúng khuôn mặt.
+- **Chat: cột lịch sử dễ tìm lại hơn.** Bỏ tên agent ở mỗi dòng (đã có ở ô chọn trợ lý; rê chuột vào dòng vẫn thấy), tiêu đề hiện tối đa 2 dòng. **Kéo đường giữa cột lịch sử và khung chat** để mở rộng / thu hẹp (200–640 px, khung chat luôn còn ≥ 380 px); nhớ độ rộng theo trình duyệt, nhấp đúp vào đường kéo để về mặc định. Điện thoại không đổi (cột vẫn là ngăn kéo).
+
+Cập nhật: `sudo penai update` hoặc Dashboard → Nâng cấp. Không có migration.
+
 ## 1.30.0 — 2026-12-18
 
 **Agent tìm được trên web thật**

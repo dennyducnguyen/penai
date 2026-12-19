@@ -683,7 +683,9 @@ export class CodexProvider implements Provider {
       tools: [
         {
           type: "image_generation",
-          action: "generate",
+          // Có ảnh tham chiếu → "edit" (vẽ trên ảnh gốc, giữ đúng người/sản phẩm). "generate" làm
+          // model chỉ NHÌN ảnh rồi vẽ lại từ đầu → ra người khác (đo 19/12/2026).
+          action: req.refImages?.length ? "edit" : "generate",
           model: "gpt-image-2",
           output_format: "png",
           size: req.size || "1024x1024",
