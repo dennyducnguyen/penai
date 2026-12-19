@@ -22,8 +22,11 @@ export const CHAT_UI = String.raw`
       ".cx-grp{font-size:.68rem;text-transform:uppercase;letter-spacing:.04em;opacity:.5;padding:12px 8px 4px}",
       ".cx-item{display:flex;align-items:center;gap:4px;padding:8px 8px;border-radius:9px;cursor:pointer;font-size:.88rem;position:relative}",
       ".cx-item:hover{background:rgba(128,128,128,.12)}.cx-item.on{background:rgba(128,128,128,.2)}",
-      ".cx-item .t{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}",
-      ".cx-item .a{font-size:.7rem;opacity:.55;white-space:nowrap;max-width:80px;overflow:hidden;text-overflow:ellipsis}",
+      ".cx-item .t{flex:1;min-width:0;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;line-height:1.3;word-break:break-word}",
+      ".cx-resize{width:6px;margin:0 -3px;flex-shrink:0;cursor:col-resize;position:relative;z-index:5;touch-action:none}",
+      ".cx-resize::after{content:'';position:absolute;top:0;bottom:0;left:2px;width:2px;background:transparent;transition:background .15s}",
+      ".cx-resize:hover::after,.cx-resize.drag::after{background:var(--accent,#2563eb)}",
+      ".cx.resizing{cursor:col-resize;user-select:none}",
       ".cx-item .mn{opacity:0;background:transparent;border:0;color:inherit;padding:2px 6px;font-size:1rem;line-height:1}",
       ".cx-item:hover .mn,.cx-item.on .mn{opacity:.7}",
       ".cx-pop{position:absolute;right:6px;top:100%;z-index:30;background:var(--card);border:1px solid var(--border);border-radius:10px;box-shadow:0 10px 30px #0004;padding:4px;min-width:150px}",
@@ -64,6 +67,8 @@ export const CHAT_UI = String.raw`
       "  .cx.side-open .cx-back{display:block;position:absolute;inset:0;z-index:15;background:#0006}",
       "  .cx-menu{display:inline-flex}",
       "  .cx-item .mn{opacity:.6}",
+      "  .cx-resize{display:none}",
+      "  .cx .cx-side{width:84%!important}",
       "  .cx-head{padding:6px 8px;min-height:44px}.cx-head select{max-width:42vw}",
       "  #log.cx-log{padding:12px 10px 6px;gap:10px}",
       "  .cx-log .msg.user{max-width:88%}",
@@ -101,7 +106,7 @@ export const CHAT_UI = String.raw`
       '<aside class="cx-side"><div class="cx-side-top"><button class="cx-new" id="cxNew">＋ Cuộc trò chuyện mới</button>' +
       '<input class="cx-search" id="cxQ" placeholder="Tìm cuộc trò chuyện…" autocomplete="off">' +
       (isMember() ? "" : '<label class="cx-all"><input type="checkbox" id="cxAll"> Hiện cả phiên của người khác, kênh chat, quy trình</label>') +
-      '</div><div class="cx-list" id="cxList"></div></aside><div class="cx-back" id="cxBack"></div>' +
+      '</div><div class="cx-list" id="cxList"></div></aside><div class="cx-resize" id="cxResize" title="Kéo để đổi độ rộng · nhấp đúp để về mặc định"></div><div class="cx-back" id="cxBack"></div>' +
       '<section class="cx-main"><div class="cx-head"><button class="cx-menu" id="cxMenu" title="Các cuộc trò chuyện" aria-label="Các cuộc trò chuyện">☰</button><div class="ttl" id="cxTitle">Cuộc trò chuyện mới</div><select id="cxAgent" title="Trợ lý"></select></div>' +
       '<div class="cx-log" id="log"></div><button class="cx-down" id="cxDown" hidden title="Xuống tin mới nhất">↓</button>' +
       '<div class="cx-compose"><div id="pend"></div><div class="cx-box"><button class="clip" type="button" id="cxClip" title="Đính kèm ảnh / file (hoặc dán, kéo thả)">📎</button>' +
@@ -160,9 +165,10 @@ export const CHAT_UI = String.raw`
       list.slice(0, 300).forEach(function (s) {
         var g = dayGroup(s.updatedAt || s.createdAt);
         if (g !== last) { box.appendChild(el("div", { "class": "cx-grp" }, g)); last = g; }
+        // Không hiện tên agent (đã có ở ô chọn trợ lý phía trên khung chat) — dành chỗ cho tiêu đề, tối đa 2 dòng
         var a = agentById(s.agentId);
-        var it = el("div", { "class": "cx-item" + (s.id === C.sessionId ? " on" : ""), title: s.title || "" });
-        it.innerHTML = '<span class="t">' + esc(s.title || "Cuộc trò chuyện") + "</span>" + (state.agents.length > 1 ? '<span class="a">' + esc(a ? a.name : "") + "</span>" : "") + '<button class="mn" type="button" title="Đổi tên / xóa">⋯</button>';
+        var it = el("div", { "class": "cx-item" + (s.id === C.sessionId ? " on" : ""), title: (s.title || "") + (a ? "\nTrợ lý: " + a.name : "") });
+        it.innerHTML = '<span class="t">' + esc(s.title || "Cuộc trò chuyện") + "</span>" + '<button class="mn" type="button" title="Đổi tên / xóa">⋯</button>';
         it.onclick = function () { openSession(s.id); };
         it.querySelector(".mn").onclick = function (e) { e.stopPropagation(); itemMenu(it, s); };
         box.appendChild(it);
@@ -194,6 +200,29 @@ export const CHAT_UI = String.raw`
     $("#cxQ", root).oninput = function () { C.q = this.value.trim(); renderList(); };
     if ($("#cxAll", root)) { $("#cxAll", root).checked = C.showAll; $("#cxAll", root).onchange = function () { C.showAll = this.checked; try { localStorage.setItem("penai_cx_all", C.showAll ? "1" : "0"); } catch (e) {} renderList(); }; }
 
+    // Kéo đường giữa cột lịch sử và khung chat để đổi độ rộng; nhớ theo trình duyệt
+    (function () {
+      var side = $(".cx-side", root), bar = $("#cxResize", root), KEY = "penai_cx_side_w", MIN = 200, MAX = 640, DEF = 268;
+      // Khung chat luôn còn ≥ 380px (màn hình hẹp không bị ép mất ô nhập)
+      function apply(w) {
+        var max = Math.min(MAX, (root.getBoundingClientRect().width || window.innerWidth) - 380);
+        side.style.width = Math.max(MIN, Math.min(Math.max(MIN, max), Math.round(w))) + "px";
+      }
+      try { var saved = Number(localStorage.getItem(KEY)); if (saved) apply(saved); } catch (e) {}
+      bar.addEventListener("pointerdown", function (e) {
+        e.preventDefault();
+        var x0 = e.clientX, w0 = side.getBoundingClientRect().width;
+        bar.setPointerCapture(e.pointerId); bar.classList.add("drag"); root.classList.add("resizing");
+        function move(ev) { apply(w0 + ev.clientX - x0); }
+        function up() {
+          bar.removeEventListener("pointermove", move); bar.removeEventListener("pointerup", up); bar.removeEventListener("pointercancel", up);
+          bar.classList.remove("drag"); root.classList.remove("resizing");
+          try { localStorage.setItem(KEY, String(parseInt(side.style.width, 10))); } catch (er) {}
+        }
+        bar.addEventListener("pointermove", move); bar.addEventListener("pointerup", up); bar.addEventListener("pointercancel", up);
+      });
+      bar.ondblclick = function () { side.style.width = ""; try { localStorage.removeItem(KEY); } catch (e) {} };
+    })();
     function setTitle(t) { $("#cxTitle", root).textContent = t || "Cuộc trò chuyện mới"; }
     function setHash(id) { var h = "#/chat" + (id ? "/" + id : ""); if (location.hash !== h) history.replaceState(null, "", h); }
 
