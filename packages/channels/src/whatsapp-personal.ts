@@ -46,6 +46,12 @@ const WA_MAX_TEXT = 4_000;
 const MEDIA_MAX_BYTES = 10 * 1024 * 1024;
 const OBSERVED_MAX = 1_000;
 const HISTORY_MAX_MESSAGES = 20_000;
+/**
+ * Thư viện tự đóng phiên chờ liên kết khi dùng hết các lượt mã QR (~160 giây). Với mã 8 ký tự thì quá ngắn:
+ * người dùng còn phải mở WhatsApp, tìm đúng mục rồi gõ → mỗi lượt QR kéo dài hơn để phiên sống đủ lâu.
+ */
+const PAIRING_QR_TURN_MS = 60_000;
+const PAIRING_READY_TIMEOUT_MS = 20_000;
 
 /** Tên cảm xúc dùng chung của Inbox → emoji WhatsApp. "none" = gỡ. */
 export const WHATSAPP_REACTIONS: Record<ZaloReactionKey, string> = {
@@ -68,6 +74,14 @@ export class WhatsappNotConnectedError extends Error {
 /** Lỗi do WhatsApp từ chối (số không dùng WhatsApp, sai mã hội thoại…) → chắc chắn tin CHƯA gửi. */
 function rejected(message: string): Error {
   return Object.assign(new Error(message), { zaloRejected: true, platformRejected: true });
+}
+
+/**
+ * Phiên đã được điện thoại xác nhận liên kết chưa. KHÔNG dùng `creds.me`: xin mã 8 ký tự là thư viện điền sẵn
+ * `me` dù chưa ai nhập mã; nối lại bằng phiên như vậy bị WhatsApp trả "đã đăng xuất".
+ */
+export function isWhatsappLinked(creds: { account?: unknown }): boolean {
+  return !!creds.account;
 }
 
 /** SĐT người dùng nhập → chỉ chữ số, kèm mã quốc gia (số Việt Nam bắt đầu bằng 0 → 84…). */
@@ -147,6 +161,8 @@ interface QrAttempt {
   pairingCode: string | null;
   error: string | null;
   createdAt: number;
+  /** Gọi khi WhatsApp đã sẵn sàng nhận liên kết (mã QR đầu tiên về) — lúc đó mới xin được mã 8 ký tự. */
+  onReady?: () => void;
 }
 
 export type WhatsappQrStatus = ZaloPersonalQrStatus & { pairingCode: string | null };
@@ -299,6 +315,14 @@ export class WhatsappPersonalChannel implements Channel {
     return !!this.deps.stateDir && existsSync(join(this.authDir, "creds.json"));
   }
 
+  private async savedSessionLinked(): Promise<boolean> {
+    try {
+      return isWhatsappLinked(JSON.parse(await readFile(join(this.authDir, "creds.json"), "utf8")) as { account?: unknown });
+    } catch {
+      return true; // không đọc được thì cứ thử nối như cũ, không tự xóa phiên
+    }
+  }
+
   private isThreadEnabled(chatKey: string): boolean {
     if (this.demoThreadSet.has(chatKey)) return true;
     return this.openDirect && chatKey.startsWith("direct:");
@@ -312,6 +336,8 @@ export class WhatsappPersonalChannel implements Channel {
     logger.warn(
       "security.unofficial_api: WhatsApp cá nhân dùng kết nối không chính thức; tài khoản có thể bị WhatsApp giới hạn hoặc khóa. Nên dùng số dành riêng.",
     );
+    // Khởi động lại giữa lúc đang chờ quét/nhập mã để lại phiên dở dang → bỏ, đừng báo nhầm "đã hủy liên kết"
+    if (this.hasSession() && !(await this.savedSessionLinked())) await rm(this.authDir, { recursive: true, force: true }).catch(() => {});
     if (this.hasSession()) await this.connect(null).catch((e) => this.fail(`Không khôi phục được phiên WhatsApp: ${errText(e)}`));
   }
 
@@ -341,7 +367,7 @@ export class WhatsappPersonalChannel implements Channel {
     this.deps.onError?.(new Error(message));
   }
 
-  private async connect(attempt: QrAttempt | null): Promise<void> {
+  private async connect(attempt: QrAttempt | null, qrTurnMs?: number): Promise<void> {
     const gen = ++this.generation;
     await mkdir(this.authDir, { recursive: true, mode: 0o700 });
     const { state, saveCreds } = await useMultiFileAuthState(this.authDir);
@@ -351,6 +377,7 @@ export class WhatsappPersonalChannel implements Channel {
         .then((r) => r.version as [number, number, number])
         .catch(() => undefined);
     }
+    if (gen !== this.generation) return; // đã có phiên mới hơn trong lúc chờ mạng
     const sock = makeWASocket({
       auth: state,
       ...(this.version ? { version: this.version } : {}),
@@ -359,6 +386,7 @@ export class WhatsappPersonalChannel implements Channel {
       syncFullHistory: false,
       markOnlineOnConnect: false,
       generateHighQualityLinkPreview: false,
+      ...(qrTurnMs ? { qrTimeout: qrTurnMs } : {}),
     });
     this.sock = sock;
     const alive = () => gen === this.generation && this.running;
@@ -367,7 +395,8 @@ export class WhatsappPersonalChannel implements Channel {
 
     sock.ev.on("connection.update", (u) => {
       if (!alive()) return;
-      if (u.qr && attempt && attempt.status === "waiting" && !attempt.pairingCode) {
+      if (u.qr && attempt?.onReady) attempt.onReady();
+      else if (u.qr && attempt && attempt.status === "waiting" && !attempt.pairingCode) {
         void QRCode.toDataURL(u.qr, { width: 320, margin: 2 })
           .then((url) => {
             attempt.qrDataUrl = url;
@@ -397,14 +426,18 @@ export class WhatsappPersonalChannel implements Channel {
       this.connected = false;
       if (this.sock === sock) this.sock = null;
       const code = (u.lastDisconnect?.error as { output?: { statusCode?: number } } | undefined)?.output?.statusCode;
+      if (attempt && attempt.status === "waiting" && code !== DisconnectReason.restartRequired && !isWhatsappLinked(state.creds)) {
+        // Hết hạn mà điện thoại chưa quét / chưa nhập mã: không phải lỗi của kênh, chỉ cần tạo mã mới
+        logger.info(`whatsapp.login_expired: channel "${this.name}" chưa có điện thoại nào xác nhận (mã đóng ${code ?? "?"})`);
+        this.failAttempt(attempt, "Mã đã hết hạn, điện thoại chưa xác nhận liên kết — bấm tạo mã mới.");
+        void rm(this.authDir, { recursive: true, force: true }).catch(() => {});
+        return;
+      }
       if (code === DisconnectReason.loggedOut) {
         this.account = null;
         void rm(this.authDir, { recursive: true, force: true }).catch(() => {});
         const msg = "WhatsApp đã hủy liên kết thiết bị này (đăng xuất từ điện thoại hoặc phiên hết hạn). Hãy quét QR lại.";
-        if (attempt && attempt.status !== "success") {
-          attempt.status = "failed";
-          attempt.error = msg;
-        }
+        if (attempt && attempt.status !== "success") this.failAttempt(attempt, msg);
         this.fail(msg);
         return;
       }
@@ -412,14 +445,6 @@ export class WhatsappPersonalChannel implements Channel {
         // Vừa quét xong: WhatsApp yêu cầu mở lại kết nối bằng phiên mới tạo
         if (attempt && attempt.status === "waiting") attempt.status = "scanned";
         void this.connect(attempt).catch((e) => this.fail(errText(e)));
-        return;
-      }
-      if (attempt && attempt.status === "waiting" && !this.hasRegisteredSession(state.creds)) {
-        // Hết lượt mã QR mà chưa ai quét
-        attempt.status = "failed";
-        attempt.error = "Mã đã hết hạn — bấm tạo mã mới.";
-        if (this.currentQrId === attempt.id) this.currentQrId = null;
-        void rm(this.authDir, { recursive: true, force: true }).catch(() => {});
         return;
       }
       // Rớt mạng / máy chủ WhatsApp đóng kết nối → tự nối lại, giãn dần tới 60 giây
@@ -463,8 +488,23 @@ export class WhatsappPersonalChannel implements Channel {
     });
   }
 
-  private hasRegisteredSession(creds: { registered?: boolean; me?: unknown }): boolean {
-    return !!creds.me;
+  private failAttempt(attempt: QrAttempt, error: string): void {
+    attempt.status = "failed";
+    attempt.error = error;
+    attempt.qrDataUrl = null;
+    attempt.pairingCode = null;
+    if (this.currentQrId === attempt.id) this.currentQrId = null;
+  }
+
+  /** Bỏ phiên liên kết dở dang (nếu có): phiên cũ còn sót làm WhatsApp từ chối lần sau. */
+  private async dropSession(): Promise<void> {
+    if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
+    this.reconnectTimer = null;
+    const old = this.sock;
+    this.sock = null;
+    this.generation++;
+    if (old) await old.end(undefined).catch(() => {});
+    await rm(this.authDir, { recursive: true, force: true }).catch(() => {});
   }
 
   // ===== Trạng thái + đăng nhập =====
@@ -515,37 +555,52 @@ export class WhatsappPersonalChannel implements Channel {
     if (this.connected) throw new Error("WhatsApp đã liên kết. Hãy ngắt kết nối trước khi quét QR lại.");
     if (this.currentQrId) {
       const current = this.qrAttempts.get(this.currentQrId);
-      if (current && (current.status === "waiting" || current.status === "scanned")) return { id: current.id };
+      if (current?.status === "scanned") return { id: current.id };
+      // Mã cũ đang chờ có thể chỉ còn vài giây → luôn tạo mã mới đủ hạn
+      if (current?.status === "waiting") this.failAttempt(current, "Đã có mã mới thay cho mã này.");
     }
     for (const [k, a] of this.qrAttempts) if (Date.now() - a.createdAt > 30 * 60_000) this.qrAttempts.delete(k);
-    // Bắt đầu sạch: phiên dở dang của lần quét hỏng trước đó làm WhatsApp từ chối
-    if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
-    const old = this.sock;
-    this.sock = null;
-    this.generation++;
-    if (old) await old.end(undefined).catch(() => {});
-    await rm(this.authDir, { recursive: true, force: true }).catch(() => {});
+    await this.dropSession();
     const attempt: QrAttempt = { id: randomUUID(), status: "waiting", qrDataUrl: null, pairingCode: null, error: null, createdAt: Date.now() };
     this.qrAttempts.set(attempt.id, attempt);
     this.currentQrId = attempt.id;
     this.lastError = null;
-    void this.connect(attempt).catch((e) => {
-      attempt.status = "failed";
-      attempt.error = errText(e);
-    });
+    logger.info(`whatsapp.login_start: channel "${this.name}" tạo mã QR`);
+    void this.connect(attempt).catch((e) => this.failAttempt(attempt, errText(e)));
     return { id: attempt.id };
   }
 
   /** Thay cho quét QR: lấy mã 8 ký tự để nhập ở WhatsApp → Liên kết thiết bị → Liên kết bằng số điện thoại. */
   async requestPairingCode(loginId: string, phone: string): Promise<string> {
     const attempt = this.qrAttempts.get(loginId);
-    if (!attempt || attempt.status !== "waiting" || !this.sock) throw new Error("Phiên liên kết không còn hiệu lực — bấm tạo mã mới.");
+    if (!attempt || attempt.status !== "waiting" || attempt.onReady || this.currentQrId !== loginId) throw new Error("Phiên liên kết không còn hiệu lực — bấm tạo mã mới.");
     const digits = normalizeWhatsappPhone(phone);
     if (!/^\d{8,15}$/.test(digits)) throw new Error("Số điện thoại không hợp lệ");
-    const code = await this.sock.requestPairingCode(digits);
-    attempt.pairingCode = code;
+    // Mở phiên MỚI cho mã 8 ký tự: phiên của mã QR đang chạy có thể chỉ còn vài giây là hết hạn.
     attempt.qrDataUrl = null;
-    return code;
+    attempt.pairingCode = null;
+    const ready = new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error("WhatsApp chưa phản hồi — bấm tạo mã mới.")), PAIRING_READY_TIMEOUT_MS);
+      attempt.onReady = () => {
+        clearTimeout(timer);
+        resolve();
+      };
+    });
+    try {
+      await this.dropSession();
+      await Promise.all([this.connect(attempt, PAIRING_QR_TURN_MS), ready]);
+      const sock = this.sock as WASocket | null;
+      if (!sock || attempt.status !== "waiting") throw new Error("Phiên liên kết không còn hiệu lực — bấm tạo mã mới.");
+      const code = await sock.requestPairingCode(digits);
+      attempt.pairingCode = code;
+      logger.info(`whatsapp.pairing_code: channel "${this.name}" đã cấp mã 8 ký tự cho số …${digits.slice(-3)}`);
+      return code;
+    } catch (e) {
+      if (attempt.status === "waiting") this.failAttempt(attempt, errText(e));
+      throw e;
+    } finally {
+      delete attempt.onReady;
+    }
   }
 
   qrStatus(id: string): WhatsappQrStatus | null {
