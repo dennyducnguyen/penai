@@ -4,6 +4,13 @@
 (tăng số LỚN khi có thay đổi phải làm thêm bước thủ công lúc nâng cấp; số VỪA khi thêm tính năng;
 số NHỎ khi sửa lỗi).
 
+## 1.31.1 — 2026-12-19
+
+- **ChatGPT hết hạn mức: báo lỗi dễ hiểu.** Trước đây người dùng thấy nguyên JSON tiếng Anh (`usage_limit_reached`…) và tưởng PenAI hỏng. Nay: *"Codex API lỗi 429: tài khoản ChatGPT đã đạt giới hạn sử dụng (giới hạn theo phiên 5 giờ, gói plus). ChatGPT mở lại lúc 11:36 19/12 (khoảng 4 giờ 13 phút nữa). Bạn cần đợi tới lúc ChatGPT mở lại, hoặc thêm tài khoản ChatGPT khác ở Providers…"* kèm link [hướng dẫn](https://help.penai.vn/provider/#het-han-muc-chatgpt). Áp dụng cho chat, tạo ảnh và tìm web; giờ theo múi giờ cấu hình của PenAI.
+- **Nhiều tài khoản ChatGPT xoay vòng đúng hơn khi hết hạn mức.** Tài khoản hết hạn mức nay **nghỉ tới đúng giờ ChatGPT mở lại** (trước chỉ nghỉ 1–30 phút rồi bị thử lại liên tục, mỗi lượt chat tốn thêm một lần gọi hỏng). Lượt chat chuyển ngay sang tài khoản còn hạn mức; các tài khoản còn hạn mức được chia đều lượt (ít việc nhất trước, hòa thì lần lượt). Mọi tài khoản đều hết thì báo một câu gộp kèm giờ tài khoản sớm nhất mở lại. Chỉ có một tài khoản thì báo ngay, không thử lại 3 lần.
+
+Cập nhật: `sudo penai update` hoặc Dashboard → Nâng cấp. Không có migration.
+
 ## 1.31.0 — 2026-12-19
 
 - **Tạo ảnh dựa trên ảnh đính kèm qua ChatGPT (Codex) giữ đúng người / sản phẩm.** Trước đây yêu cầu gửi ChatGPT luôn ở chế độ "vẽ mới", nên model chỉ nhìn ảnh tham chiếu rồi vẽ lại từ đầu: ra người khác (giống kiểu tóc, kính nhưng không phải người trong ảnh). Nay có ảnh tham chiếu thì dùng chế độ "sửa trên ảnh gốc". Thử thật: cùng một chân dung, cách cũ ra người khác, cách mới giữ đúng khuôn mặt.

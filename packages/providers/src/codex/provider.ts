@@ -54,6 +54,101 @@ type ResponseItem =
  */
 export const DEFAULT_CODEX_MODEL_REWRITES: Record<string, string> = {};
 
+const HELP_LIMIT_URL = "https://help.penai.vn/provider/#het-han-muc-chatgpt";
+
+/** "5 giờ" / "tuần" / "N phút" từ limit_window_minutes của ChatGPT. */
+function limitWindowLabel(min: number | undefined): string {
+  if (!min || !Number.isFinite(min)) return "";
+  if (min === 300) return "giới hạn theo phiên 5 giờ";
+  if (min >= 10_000 && min <= 10_100) return "giới hạn theo tuần";
+  if (min % 1440 === 0) return `giới hạn theo ${min / 1440} ngày`;
+  if (min % 60 === 0) return `giới hạn theo phiên ${min / 60} giờ`;
+  return `giới hạn theo phiên ${min} phút`;
+}
+
+/** "11:36 19/12" theo múi giờ máy chủ PenAI (mặc định giờ Việt Nam). */
+function fmtAt(ms: number): string {
+  const tz = process.env.PENAI_TIMEZONE || process.env.TZ || "Asia/Ho_Chi_Minh";
+  let parts: Intl.DateTimeFormatPart[];
+  try {
+    parts = new Intl.DateTimeFormat("en-GB", { timeZone: tz, hour: "2-digit", minute: "2-digit", day: "2-digit", month: "2-digit", hour12: false }).formatToParts(new Date(ms));
+  } catch {
+    parts = new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Ho_Chi_Minh", hour: "2-digit", minute: "2-digit", day: "2-digit", month: "2-digit", hour12: false }).formatToParts(new Date(ms));
+  }
+  const g = (t: string) => parts.find((x) => x.type === t)?.value ?? "";
+  return `${g("hour")}:${g("minute")} ${g("day")}/${g("month")}`;
+}
+
+function fmtWait(sec: number): string {
+  const m = Math.max(1, Math.round(sec / 60));
+  if (m < 60) return `${m} phút`;
+  const h = Math.floor(m / 60), r = m % 60;
+  if (h < 48) return r ? `${h} giờ ${r} phút` : `${h} giờ`;
+  return `${Math.round(h / 24)} ngày`;
+}
+
+/**
+ * Lỗi HTTP từ máy chủ ChatGPT. Hết hạn mức (429 usage_limit_reached) → câu tiếng Việt dễ hiểu
+ * (khách thấy lỗi JSON thô tưởng PenAI hỏng) + retryAfterMs = tới lúc ChatGPT mở lại, để vòng xoay
+ * tài khoản không thử lại tài khoản này hàng giờ liền.
+ */
+export function codexHttpError(
+  status: number,
+  bodyText: string,
+  retryAfterHeader: string | null,
+  label = "Codex API",
+): Error & { status: number; retryAfterMs?: number; usageLimit?: { resetsAt: number; window: string; plan?: string } } {
+  let msg = `${label} lỗi ${status}: ${bodyText.slice(0, 500)}`;
+  let retryAfterMs: number | undefined;
+  let usageLimit: { resetsAt: number; window: string; plan?: string } | undefined;
+  if (status === 429) {
+    let e: { type?: string; resets_at?: number; resets_in_seconds?: number; limit_window_minutes?: number; plan_type?: string } | undefined;
+    try {
+      e = (JSON.parse(bodyText) as { error?: typeof e }).error;
+    } catch {
+      e = undefined;
+    }
+    if (e?.type === "usage_limit_reached" || /usage_limit_reached|usage limit/i.test(bodyText)) {
+      const now = Date.now();
+      const resetsAt =
+        e?.resets_at && e.resets_at > 1e9 ? e.resets_at * 1000
+          : e?.resets_in_seconds ? now + e.resets_in_seconds * 1000 : 0;
+      const window = limitWindowLabel(e?.limit_window_minutes);
+      let when = "";
+      if (resetsAt > now) {
+        retryAfterMs = resetsAt - now;
+        when = ` ChatGPT mở lại lúc ${fmtAt(resetsAt)} (khoảng ${fmtWait(retryAfterMs / 1000)} nữa).`;
+      }
+      usageLimit = { resetsAt, window, ...(e?.plan_type ? { plan: e.plan_type } : {}) };
+      msg =
+        `${label} lỗi 429: tài khoản ChatGPT đã đạt giới hạn sử dụng` +
+        (window ? ` (${window}${e?.plan_type ? `, gói ${e.plan_type}` : ""})` : e?.plan_type ? ` (gói ${e.plan_type})` : "") +
+        `.${when} Bạn cần đợi tới lúc ChatGPT mở lại, hoặc thêm tài khoản ChatGPT khác ở Providers để PenAI tự xoay vòng — hướng dẫn: ${HELP_LIMIT_URL}`;
+    }
+  }
+  const err = new Error(msg) as Error & { status: number; retryAfterMs?: number; usageLimit?: typeof usageLimit };
+  err.status = status;
+  const ra = Number(retryAfterHeader);
+  if (retryAfterMs !== undefined) err.retryAfterMs = retryAfterMs;
+  else if (Number.isFinite(ra) && ra > 0) err.retryAfterMs = ra * 1000;
+  if (usageLimit) err.usageLimit = usageLimit;
+  return err;
+}
+
+/** Mọi tài khoản đều hết hạn mức → một câu gộp, kèm giờ mở lại sớm nhất. */
+function allAccountsLimitedError(errs: Array<{ usageLimit?: { resetsAt: number } }>, total: number): Error & { status: number } {
+  const soonest = Math.min(...errs.map((e) => e.usageLimit?.resetsAt || Infinity));
+  const when = Number.isFinite(soonest) && soonest > Date.now()
+    ? ` Tài khoản mở lại sớm nhất lúc ${fmtAt(soonest)} (khoảng ${fmtWait((soonest - Date.now()) / 1000)} nữa).`
+    : "";
+  const err = new Error(
+    `Codex API lỗi 429: cả ${total} tài khoản ChatGPT đều đã đạt giới hạn sử dụng.${when} ` +
+      `Bạn cần đợi tới lúc ChatGPT mở lại, hoặc thêm tài khoản ChatGPT khác ở Providers — hướng dẫn: ${HELP_LIMIT_URL}`,
+  ) as Error & { status: number };
+  err.status = 429;
+  return err;
+}
+
 export class CodexProvider implements Provider {
   readonly accounts: CodexAccountManager;
   private rewrites: Record<string, string>;
@@ -224,6 +319,7 @@ export class CodexProvider implements Provider {
     const multi = order.length > 1;
     let yielded = false;
     let lastErr: unknown;
+    const limited: Array<{ usageLimit?: { resetsAt: number } }> = [];
 
     for (let ai = 0; ai < order.length; ai++) {
       const alias = order[ai]!.alias;
@@ -244,6 +340,10 @@ export class CodexProvider implements Provider {
           const retryAfterMs = (err as { retryAfterMs?: number }).retryAfterMs;
           if (status === 429 || (typeof status === "number" && status >= 500)) {
             this.accounts.markThrottled(alias, retryAfterMs);
+          }
+          if ((err as { usageLimit?: unknown }).usageLimit) {
+            limited.push(err as { usageLimit?: { resetsAt: number } });
+            if (!multi) throw err; // hết hạn mức: thử lại cùng tài khoản vô ích
           }
           const retryable =
             authFail ||
@@ -266,6 +366,7 @@ export class CodexProvider implements Provider {
         }
       }
     }
+    if (multi && limited.length === order.length) throw allAccountsLimitedError(limited, order.length);
     throw lastErr;
   }
 
@@ -303,15 +404,7 @@ export class CodexProvider implements Provider {
         throw err;
       }
     }
-    const apiError = (r: Response, text: string) => {
-      const err = new Error(
-        `Codex API lỗi ${r.status}: ${text.slice(0, 500)}`,
-      ) as Error & { status: number; retryAfterMs?: number };
-      err.status = r.status;
-      const ra = Number(r.headers.get("retry-after"));
-      if (Number.isFinite(ra) && ra > 0) err.retryAfterMs = ra * 1000;
-      return err;
-    };
+    const apiError = (r: Response, text: string) => codexHttpError(r.status, text, r.headers.get("retry-after"));
     if (res.status === 400 && req.reasoningEffort) {
       // Model không nhận mức suy luận này → học mức hợp lệ rồi gửi lại ĐÚNG 1
       // lần (chưa có chữ nào ra ngoài nên gửi lại an toàn).
@@ -520,6 +613,7 @@ export class CodexProvider implements Provider {
     const order = this.accounts.pickOrder();
     if (!order.length) throw new Error("Chưa đăng nhập ChatGPT — thêm tài khoản trong trang Providers");
     let lastErr: unknown;
+    const limited: Array<{ usageLimit?: { resetsAt: number } }> = [];
     for (const acc of order) {
       this.accounts.acquire(acc.alias);
       try {
@@ -528,6 +622,7 @@ export class CodexProvider implements Provider {
         return out;
       } catch (err) {
         lastErr = err;
+        if ((err as { usageLimit?: unknown }).usageLimit) limited.push(err as { usageLimit?: { resetsAt: number } });
         const status = (err as { status?: number }).status;
         if (status === 429 || (typeof status === "number" && status >= 500)) {
           this.accounts.markThrottled(acc.alias, (err as { retryAfterMs?: number }).retryAfterMs);
@@ -538,6 +633,7 @@ export class CodexProvider implements Provider {
         this.accounts.release(acc.alias);
       }
     }
+    if (order.length > 1 && limited.length === order.length) throw allAccountsLimitedError(limited, order.length);
     throw lastErr;
   }
 
@@ -590,11 +686,7 @@ export class CodexProvider implements Provider {
     }
     if (!res.ok || !res.body) {
       const text = await res.text().catch(() => "");
-      const err = new Error(`Codex tìm web lỗi ${res.status}: ${text.slice(0, 300)}`) as Error & { status: number; retryAfterMs?: number };
-      err.status = res.status;
-      const ra = Number(res.headers.get("retry-after"));
-      if (Number.isFinite(ra) && ra > 0) err.retryAfterMs = ra * 1000;
-      throw err;
+      throw codexHttpError(res.status, text, res.headers.get("retry-after"), "Codex tìm web");
     }
     let out = "";
     const urls: string[] = [];
@@ -641,6 +733,7 @@ export class CodexProvider implements Provider {
       throw new Error("Chưa đăng nhập ChatGPT — thêm tài khoản trong trang Providers");
     }
     let lastErr: unknown;
+    const limited: Array<{ usageLimit?: { resetsAt: number } }> = [];
     for (const acc of order) {
       this.accounts.acquire(acc.alias);
       try {
@@ -649,6 +742,7 @@ export class CodexProvider implements Provider {
         return out;
       } catch (err) {
         lastErr = err;
+        if ((err as { usageLimit?: unknown }).usageLimit) limited.push(err as { usageLimit?: { resetsAt: number } });
         const status = (err as { status?: number }).status;
         if (status === 429 || (typeof status === "number" && status >= 500)) {
           this.accounts.markThrottled(acc.alias, (err as { retryAfterMs?: number }).retryAfterMs);
@@ -660,6 +754,7 @@ export class CodexProvider implements Provider {
         this.accounts.release(acc.alias);
       }
     }
+    if (order.length > 1 && limited.length === order.length) throw allAccountsLimitedError(limited, order.length);
     throw lastErr;
   }
 
@@ -716,13 +811,7 @@ export class CodexProvider implements Provider {
     }
     if (!res.ok || !res.body) {
       const text = await res.text().catch(() => "");
-      const err = new Error(
-        `Codex tạo ảnh lỗi ${res.status}: ${text.slice(0, 300)}`,
-      ) as Error & { status: number; retryAfterMs?: number };
-      err.status = res.status;
-      const ra = Number(res.headers.get("retry-after"));
-      if (Number.isFinite(ra) && ra > 0) err.retryAfterMs = ra * 1000;
-      throw err;
+      throw codexHttpError(res.status, text, res.headers.get("retry-after"), "Codex tạo ảnh");
     }
     // Quét SSE tìm image_generation_call.result
     const decoder = new TextDecoder();
