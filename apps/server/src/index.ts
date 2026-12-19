@@ -27,6 +27,8 @@ try {
 }
 
 const config = loadConfig();
+// Provider (vd câu "ChatGPT mở lại lúc 11:36 19/12") đọc múi giờ qua biến môi trường
+if (config.timezone) process.env.PENAI_TIMEZONE = config.timezone;
 const db = createDb(config.databaseUrl);
 const providers = createProviderRegistry(config.providers);
 import { loadExtensions, startExtensions } from "./extensions.js";
@@ -129,6 +131,7 @@ const stopWatch = await watchConfig((next) => {
   config.branding = next.branding;
   // Múi giờ đọc mỗi lượt chat (lịch hẹn mới, "hôm nay"); lịch đã tạo giữ múi giờ riêng.
   config.timezone = next.timezone;
+  if (next.timezone) process.env.PENAI_TIMEZONE = next.timezone;
   // Giới hạn quy trình (số lần chạy song song, trần thời gian…) đọc mỗi lần chạy
   config.workflows = next.workflows;
   config.workspaceDb = next.workspaceDb;
