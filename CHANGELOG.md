@@ -4,6 +4,13 @@
 (tăng số LỚN khi có thay đổi phải làm thêm bước thủ công lúc nâng cấp; số VỪA khi thêm tính năng;
 số NHỎ khi sửa lỗi).
 
+## 1.31.3 — 2026-12-19
+
+- **WhatsApp: liên kết bằng số điện thoại (mã 8 ký tự) đủ thời gian để nhập.** Trước đây mã dùng chung phiên với mã QR đang hiện trên màn hình, mà phiên đó chỉ sống khoảng 160 giây: lấy mã muộn thì có khi chỉ còn vài giây, rồi kênh báo nhầm *"WhatsApp đã hủy liên kết thiết bị này"* dù chưa liên kết lần nào. Nay mỗi lần lấy mã là một phiên mới dùng được vài phút; hết hạn thì báo đúng là mã hết hạn và cần tạo mã mới.
+- Bấm **Tạo mã QR** lần nữa luôn ra mã mới (trước trả lại mã cũ sắp hết hạn). Nhật ký máy chủ có thêm các dòng `whatsapp.login_start`, `whatsapp.pairing_code`, `whatsapp.login_expired` để tìm lỗi liên kết.
+
+Cập nhật: `sudo penai update` hoặc Dashboard → Nâng cấp. Không có migration.
+
 ## 1.31.2 — 2026-12-19
 
 - **Cài nhiều bản PenAI trên một máy không còn trùng cổng.** Trình cài trước đây chỉ tránh cổng đang có chương trình nghe, nên nếu một bản PenAI đang tắt thì bản cài sau lấy đúng cổng của nó; khi cả hai cùng bật, một bản không khởi động được và tên miền của nó mở ra bản kia. Nay trình cài đọc cổng đã khai của mọi bản trên máy; `--port` trùng thì báo rõ và dừng.

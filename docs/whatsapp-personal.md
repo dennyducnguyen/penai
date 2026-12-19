@@ -21,7 +21,7 @@ gửi dồn cho người lạ. Nên dùng số dành riêng, đừng dùng để
 1. Dashboard → **Channels** → **＋ Thêm kênh** → loại `whatsapp_personal`, đặt tên, chọn agent → **Tạo kênh** (không cần token).
 2. Ở dòng kênh vừa tạo bấm **Kết nối QR** → **Tạo mã QR**.
 3. Trên điện thoại: WhatsApp → **Cài đặt** → **Thiết bị đã liên kết** → **Liên kết thiết bị** → quét mã. Mã tự đổi sau mỗi 20–60 giây.
-4. Không quét được (camera hỏng, mở Dashboard ngay trên điện thoại…): bấm **"Không quét được? Liên kết bằng số điện thoại"**, nhập số của tài khoản WhatsApp → Dashboard hiện mã 8 ký tự → trên điện thoại chọn **Liên kết bằng số điện thoại** rồi nhập mã.
+4. Không quét được (camera hỏng, mở Dashboard ngay trên điện thoại…): bấm **"Không quét được? Liên kết bằng số điện thoại"**, nhập số của tài khoản WhatsApp → Dashboard hiện mã 8 ký tự → trên điện thoại chọn **Liên kết bằng số điện thoại** rồi nhập mã (dùng được vài phút, từ bản 1.31.3).
 
 Lưu ý:
 
@@ -79,4 +79,5 @@ Riêng WhatsApp:
 Bẫy đã gặp:
 
 - **"Không thể liên kết thiết bị, hãy kiểm tra kết nối"** khi quét: số phiên bản WhatsApp Web kèm trong thư viện đã cũ. Adapter lấy số mới nhất bằng `fetchLatestWaWebVersion` mỗi lần khởi động; máy chủ không ra được internet tới `web.whatsapp.com` sẽ dùng số kèm sẵn và có thể gặp lại lỗi này.
+- **Mã 8 ký tự**: thư viện đóng phiên chờ khi hết các lượt QR (~160 giây) và điền sẵn `creds.me` ngay lúc xin mã. Nối lại bằng phiên chưa được xác nhận thì WhatsApp trả 401, trông như bị hủy liên kết. Vì vậy mỗi lần xin mã mở phiên mới với `qrTimeout` dài, và chỉ coi là đã liên kết khi có `creds.account`.
 - Tin do PenAI gửi dội lại qua sự kiện nhận tin → adapter nhớ mã tin lúc gửi để bỏ qua bản dội lại (cùng cách với Zalo).
