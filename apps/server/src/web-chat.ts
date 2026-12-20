@@ -62,6 +62,16 @@ export function webDirs(dataDir: string, ctx: WorkspaceContext) {
   return { wsDir, userDir, sharedDir };
 }
 
+/**
+ * Nội dung chữ của file, hoặc null nếu thật ra là file nhị phân. Không tin mime: Word/Excel/PowerPoint có mime
+ * "…openxmlformats…" (dính chữ "xml"). CSV/TXT lưu từ Excel kiểu "Unicode" là UTF-16 → giải mã đúng bảng chữ.
+ */
+export function decodeTextFile(buf: Buffer): string | null {
+  if (buf[0] === 0xff && buf[1] === 0xfe) return new TextDecoder("utf-16le").decode(buf);
+  if (buf[0] === 0xfe && buf[1] === 0xff) return new TextDecoder("utf-16be").decode(buf);
+  return buf.includes(0) ? null : new TextDecoder("utf-8").decode(buf);
+}
+
 /** Chuẩn hóa file đính kèm từ web thành InboundMedia (giống adapter Telegram). */
 export function toInboundMedia(files: WebAttachmentIn[]): InboundMedia[] {
   const out: InboundMedia[] = [];
@@ -80,9 +90,10 @@ export function toInboundMedia(files: WebAttachmentIn[]): InboundMedia[] {
       out.push({ kind: "photo", name, dataUrl: `data:${m};base64,${buf.toString("base64")}` });
       continue;
     }
-    const isText = TEXT_EXT.test(name) || mime.startsWith("text/") || /json|xml|yaml|csv/.test(mime);
-    if (isText && buf.length <= DOC_TEXT_MAX_BYTES) {
-      out.push({ kind: "document", name, text: buf.toString("utf8"), dataB64: buf.toString("base64") });
+    const isText = TEXT_EXT.test(name) || mime.startsWith("text/") || /^application\/(?:[\w.-]+\+)?(?:json|xml|x-yaml|yaml|csv)\b/.test(mime);
+    const content = isText && buf.length <= DOC_TEXT_MAX_BYTES ? decodeTextFile(buf) : null;
+    if (content !== null) {
+      out.push({ kind: "document", name, text: content, dataB64: buf.toString("base64") });
       continue;
     }
     out.push({ kind: "document", name, dataB64: buf.toString("base64") });
