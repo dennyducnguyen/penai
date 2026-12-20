@@ -138,7 +138,7 @@ gpt-6-astra · gpt-5.6-sol · gpt-5.6-terra · gpt-5.6-luna · gpt-5.5 · gpt-re
 ```
 
 Danh sách thật phụ thuộc gói ChatGPT của tài khoản (xem Dashboard → Agents → chọn provider codex).
-Dùng: `"model": "codex/gpt-5.5"` — hoặc alias `penai-fast` (cấu hình mặc định: `gpt-5.5`, hỏng thì `gpt-5.4`;
+Dùng: `"model": "codex/gpt-5.5"` — hoặc alias `penai-fast` (cấu hình mặc định: `gpt-6-luna`, hỏng thì `gpt-5.6-luna`;
 sửa trong `api.models` của file cấu hình).
 
 **Dự phòng tự động khi ChatGPT chạm limit (14/09/2026)**: gọi thẳng `codex/<model>` mà codex trả

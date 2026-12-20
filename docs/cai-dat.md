@@ -33,7 +33,7 @@ Script làm lần lượt 10 bước và in tiến độ:
 5. User hệ thống, thư mục, tải mã nguồn (bản phát hành mới nhất).
 6. Sinh bí mật (`/etc/penai/penai.env`) và file cấu hình (`/etc/penai/penai.config.json5`).
 7. Cài thư viện, nâng cấp database, tạo và khởi động dịch vụ `penai.service`.
-8. Tạo workspace "Công ty", tài khoản quản trị và agent mẫu "Trợ lý".
+8. Tạo workspace "Công ty", tài khoản quản trị và agent mẫu "Trợ lý" (chưa chọn model — kết nối AI ở Providers rồi chọn model ở Agents → Cấu hình).
 9. Cài Claude Code CLI và Antigravity CLI (script chính thức của Anthropic và Google).
 10. Cấu hình nginx và xin chứng chỉ HTTPS Let's Encrypt (tự gia hạn).
 

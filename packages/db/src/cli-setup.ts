@@ -45,12 +45,15 @@ if (password.length < 8) {
   process.exit(2);
 }
 
-/** Agent mẫu: dùng ChatGPT (codex) vì không tốn RAM như provider chạy CLI. */
+/**
+ * Agent mẫu KHÔNG đặt sẵn provider/model: tên model đổi liên tục (gpt-5.5 bị ChatGPT gỡ → bản cài mới nào
+ * cũng lỗi ngay câu đầu) và chưa biết người dùng có tài khoản AI nào. Dashboard nhắc chọn model trước khi chat.
+ */
 const SAMPLE_AGENT = {
   key: "tro-ly",
   name: "Trợ lý",
-  provider: "codex",
-  model: "gpt-5.5",
+  provider: "",
+  model: "",
   prompt:
     "Bạn là trợ lý AI của công ty. Trả lời bằng tiếng Việt, ngắn gọn, rõ ràng và lịch sự. " +
     "Không chắc thì hỏi lại, không bịa thông tin.",
@@ -110,7 +113,7 @@ try {
        VALUES ($1, $2, $3, $4, $5, $6)`,
       [ws.id, SAMPLE_AGENT.key, SAMPLE_AGENT.name, SAMPLE_AGENT.prompt, SAMPLE_AGENT.provider, SAMPLE_AGENT.model],
     );
-    console.log(`Đã tạo agent mẫu "${SAMPLE_AGENT.name}" (${SAMPLE_AGENT.provider}/${SAMPLE_AGENT.model})`);
+    console.log(`Đã tạo agent mẫu "${SAMPLE_AGENT.name}" (chưa chọn model: vào Providers kết nối AI, rồi Agents → Cấu hình để chọn)`);
   }
   await c.query("COMMIT");
 } catch (err) {

@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { CodexProvider, codexHttpError, type CodexAuth } from "../src/index.js";
+import { CodexProvider, codexHttpError, createProviderRegistry, type CodexAuth } from "../src/index.js";
 
 // Lỗi thật ChatGPT trả khi hết hạn mức (18/12/2026, gói Plus, phiên 5 giờ)
 function limitBody(resetsInSec: number, windowMin = 300): string {
@@ -126,5 +126,18 @@ describe("CodexProvider — nhiều tài khoản khi hết hạn mức", () => {
     const err = await p.chat({ model: "gpt-5.5", messages: [{ role: "user", content: "hi" }] }).catch((e: Error) => e);
     expect(calls).toBe(1);
     expect((err as Error).message).toMatch(/đã đạt giới hạn sử dụng/);
+  });
+});
+
+describe("model không dùng được / chưa chọn", () => {
+  it("model ChatGPT đã gỡ: câu tiếng Việt, API công khai vẫn nhận ra để thử ứng viên kế", () => {
+    const e = codexHttpError(400, `{"detail":"The 'gpt-5.5' model is not supported when using Codex with a ChatGPT account."}`, null);
+    expect(e.message).toContain('không dùng được model "gpt-5.5"');
+    expect(e.message).toContain("Agents → Cấu hình");
+    expect(e.message).toContain("model_not_found");
+  });
+
+  it("trợ lý chưa chọn provider: nhắc vào Providers và Agents", () => {
+    expect(() => createProviderRegistry({}).get("")).toThrow(/chưa chọn model AI.*Providers.*Agents/);
   });
 });

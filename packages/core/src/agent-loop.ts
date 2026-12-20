@@ -10,7 +10,7 @@ import type {
   Provider,
   ProviderChatMessage,
 } from "@penai/providers";
-import { skippedImagesNote, toModelImages } from "@penai/providers";
+import { NO_MODEL_MESSAGE, skippedImagesNote, toModelImages } from "@penai/providers";
 import { unwrapMcpCall, type ExecSandboxOptions, type ToolContext, type ToolRegistry } from "@penai/tools";
 import { compactToolResults, CONTEXT_SOFT_CHARS, isContextTooLong, RepeatDetector } from "./context-budget.js";
 
@@ -260,6 +260,10 @@ export async function* runAgent(
   input: AgentRunInput,
 ): AsyncGenerator<AgentEvent> {
   const { ctx, agent, sessionId, userMessage, signal } = input;
+  if (!agent.model) {
+    yield { type: "error", message: NO_MODEL_MESSAGE };
+    return;
+  }
 
   // Input guard: phát hiện prompt injection
   let guardNote = "";

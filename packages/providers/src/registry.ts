@@ -9,6 +9,10 @@ import { ClaudeCodeProvider } from "./claude-code/provider.js";
 import { GeminiProvider } from "./gemini.js";
 import { QwenProvider } from "./dashscope.js";
 
+/** Trợ lý vừa cài xong chưa được chọn provider/model. */
+export const NO_MODEL_MESSAGE =
+  "Trợ lý này chưa chọn model AI. Quản trị vào Providers để kết nối AI (ChatGPT, Claude, HoiAI…), rồi vào Agents → Cấu hình để chọn model.";
+
 export interface ProviderRegistry {
   get(name: string, workspaceId?: string): Provider;
   names(workspaceId?: string): string[];
@@ -48,6 +52,7 @@ export function createProviderRegistry(
       runtime.delete(`${workspaceId}:${name}`);
     },
     get(name: string, workspaceId?: string): Provider {
+      if (!name) throw new Error(NO_MODEL_MESSAGE);
       // provider config file ưu tiên hơn (tránh DB ghi đè codex/default)
       const cfg = configs[name];
       if (!cfg) {
