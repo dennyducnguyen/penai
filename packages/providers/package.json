@@ -10,6 +10,7 @@
   "dependencies": {
     "@anthropic-ai/sdk": "^0.60.0",
     "@penai/shared": "workspace:*",
-    "openai": "^5.0.0"
+    "openai": "^5.0.0",
+    "sharp": "^0.35.5"
   }
 }

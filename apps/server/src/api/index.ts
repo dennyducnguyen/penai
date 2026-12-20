@@ -24,6 +24,8 @@ import {
   antigravityImageBackend,
   codexImageBackend,
   hoiaiImageBackend,
+  skippedImagesNote,
+  toModelImages,
   openAIImageBackend,
   AntigravityProvider,
   CodexProvider,
@@ -400,6 +402,12 @@ export function registerApiRoutes(app: FastifyInstance, deps: ApiDeps): void {
     const convId = body.penai?.conversation_id;
     const { ordered, blocked } = routeState.order(candidates, convId);
     const { system, history } = toProviderMessages(body.messages);
+    for (const m of history) {
+      if (m.role !== "user" || !m.images?.length) continue;
+      const { images, skipped } = await toModelImages(m.images);
+      m.images = images;
+      m.content += skippedImagesNote(skipped);
+    }
     if (!history.length) {
       throw new ApiError("invalid_request", "messages phải có ít nhất một lượt user", {
         param: "messages",

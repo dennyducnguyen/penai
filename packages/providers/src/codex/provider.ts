@@ -135,6 +135,21 @@ export function codexHttpError(
   return err;
 }
 
+/**
+ * Lỗi ChatGPT gửi BÊN TRONG stream (HTTP vẫn 200), vd ảnh sai định dạng. Bỏ qua sự kiện này thì người dùng
+ * chỉ thấy "mất kết nối giữa chừng" và PenAI thử lại vô ích. Trả null nếu không phải sự kiện lỗi.
+ */
+export function codexStreamError(payload: unknown, label = "Codex"): (Error & { status: number }) | null {
+  const ev = payload as { type?: string; error?: { type?: string; code?: string | null; message?: string }; code?: string | null; message?: string };
+  if (ev?.type !== "error") return null;
+  const e = ev.error ?? { code: ev.code, message: ev.message };
+  const tag = `${"type" in e ? (e.type ?? "") : ""} ${e.code ?? ""}`;
+  if (/usage_limit/.test(tag)) return codexHttpError(429, JSON.stringify({ error: e }), null, label);
+  const err = new Error(`${label} báo lỗi: ${e.message || tag.trim() || "không rõ"}`) as Error & { status: number };
+  err.status = /rate_limit/.test(tag) ? 429 : /invalid|context_length|policy|not_found|unsupported/.test(tag) ? 400 : 503;
+  return err;
+}
+
 /** Mọi tài khoản đều hết hạn mức → một câu gộp, kèm giờ mở lại sớm nhất. */
 function allAccountsLimitedError(errs: Array<{ usageLimit?: { resetsAt: number } }>, total: number): Error & { status: number } {
   const soonest = Math.min(...errs.map((e) => e.usageLimit?.resetsAt || Infinity));
@@ -519,6 +534,8 @@ export class CodexProvider implements Provider {
         const it = ev.item as { id?: string } | undefined;
         if (it?.id) pendingCalls.delete(it.id);
       }
+      const streamErr = codexStreamError(payload);
+      if (streamErr) throw streamErr;
       if (ev.type === "response.failed") {
         const r = ev.response as { error?: { message?: string } } | undefined;
         throw new Error(`Codex response.failed: ${r?.error?.message ?? "không rõ"}`);
@@ -695,7 +712,7 @@ export class CodexProvider implements Provider {
     let buffer = "";
     const handle = (line: string) => {
       if (!line.startsWith("data: ")) return;
-      let ev: { type?: string; delta?: string; annotation?: { url?: string }; response?: { error?: { message?: string } } };
+      let ev: { type?: string; delta?: string; annotation?: { url?: string }; error?: { message?: string }; response?: { error?: { message?: string } } };
       try {
         ev = JSON.parse(line.slice(6)) as typeof ev;
       } catch {
@@ -705,7 +722,7 @@ export class CodexProvider implements Provider {
       else if (ev.type === "response.output_text.annotation.added" && ev.annotation?.url) {
         const u = ev.annotation.url.replace(/[?&]utm_source=openai$/, "");
         if (!urls.includes(u)) urls.push(u);
-      } else if (ev.type === "response.failed" || ev.type === "error") failed = ev.response?.error?.message ?? "lỗi không rõ";
+      } else if (ev.type === "response.failed" || ev.type === "error") failed = (ev.response?.error ?? ev.error)?.message ?? "lỗi không rõ";
     };
     for await (const chunk of res.body as unknown as AsyncIterable<Uint8Array>) {
       buffer += decoder.decode(chunk, { stream: true });
@@ -842,6 +859,8 @@ export class CodexProvider implements Provider {
           }
         }
       }
+      const streamErr = codexStreamError(payload, "Codex tạo ảnh");
+      if (streamErr) throw streamErr;
       if (ev.type === "response.failed") {
         const r = payload as { response?: { error?: { message?: string } } };
         throw new Error(
