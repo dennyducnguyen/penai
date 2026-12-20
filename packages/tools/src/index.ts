@@ -165,3 +165,4 @@ export function createDefaultToolRegistry(): ToolRegistry {
   for (const t of extraTools) if (!reg.has(t.name)) reg.register(t as never);
   return reg;
 }
+export * from "./landing-embed.js";

@@ -4,6 +4,12 @@
 (tăng số LỚN khi có thay đổi phải làm thêm bước thủ công lúc nâng cấp; số VỪA khi thêm tính năng;
 số NHỎ khi sửa lỗi).
 
+## 1.31.6 — 2026-12-20
+
+- **Landing page nhúng được video YouTube, Vimeo, TikTok, Facebook và Google Maps, phát ngay trên trang.** Trước đây khung video luôn đen vì lớp cách ly bảo vệ Dashboard chặn luôn trình phát. Nay trang có nhúng và không dùng JavaScript / form thì phát được; trang đã xuất bản từ trước cũng tự có hiệu lực, không cần lưu lại. Trang vừa nhúng vừa có JavaScript vẫn bị cách ly như cũ (khung đen): trợ lý được nhắc ngay khi lưu để viết lại bằng CSS.
+
+Cập nhật: `sudo penai update` hoặc Dashboard → Nâng cấp. Không có migration.
+
 ## 1.31.5 — 2026-12-20
 
 - **Chat: đính kèm Excel, Word, PowerPoint dưới 200 KB không còn lỗi.** PenAI nhận nhầm các file này là file chữ (loại file của chúng có chữ "xml"), đưa cả dữ liệu nhị phân vào tin nhắn nên lưu hỏng và hiện *"Failed query: insert into messages…"*. Nay file được lưu vào thư mục của người dùng và trợ lý đọc bằng công cụ đọc tài liệu, như file lớn và như các kênh khác.
