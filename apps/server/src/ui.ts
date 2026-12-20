@@ -1953,7 +1953,7 @@ export const INDEX_HTML = `<!doctype html>
       api("/v1/channels/" + ch.id + "/personal/login/" + loginId).then(function (j) {
         var s = j.login;
         if (s.pairingCode) {
-          $("#zpQr", dlg).innerHTML = '<div class="muted">Mã liên kết bằng số điện thoại</div><div style="font-size:2rem;font-weight:700;letter-spacing:5px;margin:6px 0">' + esc(s.pairingCode) + '</div><div class="muted">Trên điện thoại: WhatsApp → Cài đặt → Thiết bị đã liên kết → Liên kết thiết bị → <b>Liên kết bằng số điện thoại</b> → nhập mã này.</div>';
+          $("#zpQr", dlg).innerHTML = '<div class="muted">Mã liên kết bằng số điện thoại</div><div style="font-size:2rem;font-weight:700;letter-spacing:5px;margin:6px 0">' + esc(s.pairingCode) + '</div><div class="muted">Trên điện thoại: WhatsApp → Cài đặt → Thiết bị đã liên kết → Liên kết thiết bị → <b>Liên kết bằng số điện thoại</b> → nhập mã này (hoặc bấm thông báo WhatsApp vừa hiện trên điện thoại). Mã dùng được vài phút; hết hạn thì tạo mã mới.</div>';
         } else if (s.qrDataUrl) {
           $("#zpQr", dlg).innerHTML = '<img alt="QR đăng nhập ' + P + '" src="' + s.qrDataUrl + '" style="width:280px;max-width:90%;background:white;padding:8px;border-radius:10px"><div class="muted">' +
             (isWa ? 'Trên điện thoại: WhatsApp → Cài đặt → Thiết bị đã liên kết → Liên kết thiết bị → quét mã này. Mã tự đổi sau mỗi 20–60 giây.<div style="margin-top:6px"><a href="#" id="zpPair">Không quét được? Liên kết bằng số điện thoại</a></div>' : "Mở Zalo trên điện thoại → quét QR → xác nhận đăng nhập") + "</div>";
@@ -1962,6 +1962,7 @@ export const INDEX_HTML = `<!doctype html>
             ev.preventDefault();
             var phone = prompt("Số điện thoại của tài khoản WhatsApp cần liên kết (vd 0901234567 hoặc 84901234567):");
             if (!phone) return;
+            $("#zpQr", dlg).innerHTML = '<div class="muted">Đang lấy mã liên kết…</div>';
             api("/v1/channels/" + ch.id + "/personal/pairing-code", { method: "POST", body: { loginId: loginId, phone: phone } }).catch(function (e) { toast(e.message, 1); });
           };
         }
