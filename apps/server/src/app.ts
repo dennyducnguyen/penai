@@ -4820,9 +4820,16 @@ export function buildApp(deps: AppDeps): FastifyInstance {
           }
           for (const f of await finishFiles()) sse(raw, { type: "file", ...f });
         } catch (err) {
+          // Lỗi truy vấn kèm nguyên câu SQL + dữ liệu: chỉ ghi vào nhật ký, không đổ ra khung chat
+          const dbError = /^Failed query:/.test((err as Error).message);
+          logger.error(
+            `chat: lượt chat lỗi (session ${sessionId}) — ${dbError ? String((err as { cause?: unknown }).cause ?? "lỗi cơ sở dữ liệu") : (err as Error).message}`.slice(0, 600),
+          );
           const ev: AgentEvent = {
             type: "error",
-            message: (err as Error).message,
+            message: dbError
+              ? "PenAI không lưu được lượt chat này vào cơ sở dữ liệu. Hãy gửi lại; nếu vẫn lỗi, báo quản trị xem nhật ký máy chủ."
+              : (err as Error).message,
           };
           streamError = ev.message;
           sse(raw, ev);

@@ -243,6 +243,18 @@ export async function loadMessages(
  * Caller phải serialize per-session (KeyedQueue) — unique index
  * (session_id, seq) là chốt chặn cuối nếu có race.
  */
+/**
+ * PostgreSQL không lưu được ký tự NUL và nửa cặp surrogate trong jsonb → cả lượt chat hỏng chỉ vì file đính kèm
+ * hay kết quả công cụ lẫn dữ liệu nhị phân. Bỏ/thay các ký tự đó; nội dung bình thường giữ nguyên.
+ */
+export function jsonbSafe<T>(value: T): T {
+  const json = JSON.stringify(value);
+  if (!json || !/\\u0000|\\ud[89a-f][0-9a-f]{2}/i.test(json)) return value;
+  return JSON.parse(json, (_k, v: unknown) =>
+    typeof v === "string" ? v.replaceAll("\0", "").replace(/[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/g, "\ufffd") : v,
+  ) as T;
+}
+
 export async function appendMessage(
   db: Db,
   ctx: WorkspaceContext,
@@ -262,7 +274,7 @@ export async function appendMessage(
         workspaceId: ctx.workspaceId,
         sessionId,
         role: input.role,
-        content: input.content,
+        content: jsonbSafe(input.content),
         seq,
       })
       .returning();

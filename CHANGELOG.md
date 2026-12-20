@@ -4,6 +4,14 @@
 (tăng số LỚN khi có thay đổi phải làm thêm bước thủ công lúc nâng cấp; số VỪA khi thêm tính năng;
 số NHỎ khi sửa lỗi).
 
+## 1.31.5 — 2026-12-20
+
+- **Chat: đính kèm Excel, Word, PowerPoint dưới 200 KB không còn lỗi.** PenAI nhận nhầm các file này là file chữ (loại file của chúng có chữ "xml"), đưa cả dữ liệu nhị phân vào tin nhắn nên lưu hỏng và hiện *"Failed query: insert into messages…"*. Nay file được lưu vào thư mục của người dùng và trợ lý đọc bằng công cụ đọc tài liệu, như file lớn và như các kênh khác.
+- File CSV / TXT lưu từ Excel kiểu "Unicode" (UTF-16) đọc đúng chữ.
+- Kết quả công cụ lẫn ký tự nhị phân không còn làm hỏng lượt chat. Lỗi cơ sở dữ liệu ghi vào nhật ký máy chủ, không đổ nguyên câu lệnh ra khung chat.
+
+Cập nhật: `sudo penai update` hoặc Dashboard → Nâng cấp. Không có migration.
+
 ## 1.31.4 — 2026-12-20
 
 - **Gửi được ảnh AVIF, BMP, TIFF, SVG cho trợ lý.** ChatGPT và các nhà cung cấp AI khác chỉ nhận JPG / PNG / WebP / GIF, nên chỉ cần kèm một ảnh `.avif` (hay gặp khi lưu ảnh từ web) là cả lượt chat hỏng, kể cả những câu hỏi sau đó trong cùng cuộc chat. Nay PenAI tự đổi ảnh trước khi gửi, cả khi chat, qua kênh, qua API và khi dùng làm ảnh tham chiếu; file gốc giữ nguyên. Ảnh không đổi được (vd HEIC của iPhone) thì bỏ riêng ảnh đó và báo cho trợ lý, lượt chat vẫn chạy. Ảnh `.avif` cũng hiện hình thu nhỏ trong Chat.
