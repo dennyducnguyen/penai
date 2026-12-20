@@ -30,7 +30,7 @@ export const WEB_FILE_MAX_BYTES = 100 * 1024 * 1024;
 export const WEB_FILES_MAX = 10;
 const DOC_TEXT_MAX_BYTES = 200 * 1024;
 const TEXT_EXT = /\.(txt|md|markdown|csv|tsv|json|xml|yaml|yml|toml|log|html?|js|ts|py|sql)$/i;
-const IMAGE_EXT = /\.(png|jpe?g|webp|gif)$/i;
+const IMAGE_EXT = /\.(png|jpe?g|webp|gif|avif)$/i;
 const RECENT_IMAGES_MAX = 5;
 /** Ảnh gần nhất theo session (in-memory) — người dùng gửi ảnh trước, hỏi sau vẫn "nhìn thấy". */
 const recentImages = new Map<string, Array<{ name: string; path: string }>>();

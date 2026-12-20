@@ -647,7 +647,7 @@ export const INDEX_HTML = `<!doctype html>
     if (isImage) return '<a href="' + fileUrl(name) + '" target="_blank" rel="noopener"><img class="thumb" src="' + fileUrl(name) + '" alt="' + esc(name) + '" loading="lazy"></a>';
     return '<span class="chip"><a href="' + fileUrl(name, 1) + '" download>' + fileIcon(name) + ' <span class="nm">' + esc(name) + '</span></a></span>';
   }
-  var IMG_RE = /\\.(png|jpe?g|webp|gif)$/i;
+  var IMG_RE = /\\.(png|jpe?g|webp|gif|avif)$/i;
   /** Tách marker [[files:…]] / [[media:…]] khỏi text bot → {text, files[]} */
   function splitBotText(t) {
     var files = [];

@@ -16,6 +16,7 @@
  */
 
 import { DEFAULT_ANTIGRAVITY_IMAGE_MODEL } from "../antigravity/provider.js";
+import { toModelImages } from "./normalize.js";
 
 export interface ImageRequest {
   prompt: string;
@@ -218,6 +219,13 @@ export class ImageRouter {
       throw new Error(
         "Chưa cấu hình tạo ảnh: cần đăng nhập Antigravity / ChatGPT (codex) hoặc OPENAI_API_KEY",
       );
+    }
+    if (req.refImages?.length) {
+      const { images, skipped } = await toModelImages(req.refImages);
+      if (skipped.length) {
+        throw new Error(`Ảnh tham chiếu định dạng ${[...new Set(skipped)].join(", ")} không dùng được — hãy gửi lại ảnh dạng JPG hoặc PNG.`);
+      }
+      req = { ...req, refImages: images };
     }
     const isBusy = this.opts.isBusy;
     const ordered = isBusy

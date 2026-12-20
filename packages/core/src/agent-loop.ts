@@ -10,6 +10,7 @@ import type {
   Provider,
   ProviderChatMessage,
 } from "@penai/providers";
+import { skippedImagesNote, toModelImages } from "@penai/providers";
 import { unwrapMcpCall, type ExecSandboxOptions, type ToolContext, type ToolRegistry } from "@penai/tools";
 import { compactToolResults, CONTEXT_SOFT_CHARS, isContextTooLong, RepeatDetector } from "./context-budget.js";
 
@@ -287,7 +288,9 @@ export async function* runAgent(
   if (input.userImages?.length) {
     const lastUser = [...transcript].reverse().find((m) => m.role === "user");
     if (lastUser && lastUser.role === "user") {
-      lastUser.images = input.userImages;
+      const { images, skipped } = await toModelImages(input.userImages);
+      if (images.length) lastUser.images = images;
+      lastUser.content += skippedImagesNote(skipped);
     }
   }
   if (input.userAudio?.length) {

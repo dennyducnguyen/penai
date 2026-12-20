@@ -4,6 +4,13 @@
 (tăng số LỚN khi có thay đổi phải làm thêm bước thủ công lúc nâng cấp; số VỪA khi thêm tính năng;
 số NHỎ khi sửa lỗi).
 
+## 1.31.4 — 2026-12-20
+
+- **Gửi được ảnh AVIF, BMP, TIFF, SVG cho trợ lý.** ChatGPT và các nhà cung cấp AI khác chỉ nhận JPG / PNG / WebP / GIF, nên chỉ cần kèm một ảnh `.avif` (hay gặp khi lưu ảnh từ web) là cả lượt chat hỏng, kể cả những câu hỏi sau đó trong cùng cuộc chat. Nay PenAI tự đổi ảnh trước khi gửi, cả khi chat, qua kênh, qua API và khi dùng làm ảnh tham chiếu; file gốc giữ nguyên. Ảnh không đổi được (vd HEIC của iPhone) thì bỏ riêng ảnh đó và báo cho trợ lý, lượt chat vẫn chạy. Ảnh `.avif` cũng hiện hình thu nhỏ trong Chat.
+- **Codex: hiện đúng lỗi ChatGPT trả về.** Lỗi gửi bên trong luồng trả lời trước đây bị bỏ qua và báo nhầm thành *"stream kết thúc bất thường (mất kết nối giữa chừng)"*, kèm vài lần thử lại vô ích.
+
+Cập nhật: `sudo penai update` hoặc Dashboard → Nâng cấp. Không có migration.
+
 ## 1.31.3 — 2026-12-19
 
 - **WhatsApp: liên kết bằng số điện thoại (mã 8 ký tự) đủ thời gian để nhập.** Trước đây mã dùng chung phiên với mã QR đang hiện trên màn hình, mà phiên đó chỉ sống khoảng 160 giây: lấy mã muộn thì có khi chỉ còn vài giây, rồi kênh báo nhầm *"WhatsApp đã hủy liên kết thiết bị này"* dù chưa liên kết lần nào. Nay mỗi lần lấy mã là một phiên mới dùng được vài phút; hết hạn thì báo đúng là mã hết hạn và cần tạo mã mới.
