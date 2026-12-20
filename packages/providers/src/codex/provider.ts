@@ -101,6 +101,11 @@ export function codexHttpError(
   let msg = `${label} lỗi ${status}: ${bodyText.slice(0, 500)}`;
   let retryAfterMs: number | undefined;
   let usageLimit: { resetsAt: number; window: string; plan?: string } | undefined;
+  const gone = status === 400 ? /The '([^']+)' model is not supported/.exec(bodyText)?.[1] : undefined;
+  if (gone) {
+    // Giữ chữ model_not_found: API công khai dựa vào đó để thử ứng viên kế (routing.ts)
+    msg = `${label}: tài khoản ChatGPT này không dùng được model "${gone}" (ChatGPT đã gỡ hoặc gói không có). Vào Agents → Cấu hình để chọn model khác. [model_not_found]`;
+  }
   if (status === 429) {
     let e: { type?: string; resets_at?: number; resets_in_seconds?: number; limit_window_minutes?: number; plan_type?: string } | undefined;
     try {
@@ -655,7 +660,7 @@ export class CodexProvider implements Provider {
   }
 
   private searchModel: { slug: string; at: number } | null = null;
-  /** Model nhanh cho tìm web: ưu tiên dòng nhỏ (luna/mini) trong danh mục tài khoản được dùng. */
+  /** Model nhanh cho tìm web và làm nền tạo ảnh: ưu tiên dòng nhỏ (luna/mini) trong danh mục tài khoản được dùng. */
   private async pickSearchModel(): Promise<string> {
     if (this.searchModel && Date.now() - this.searchModel.at < 3_600_000) return this.searchModel.slug;
     let slug = "gpt-5.6-luna";
@@ -786,7 +791,7 @@ export class CodexProvider implements Provider {
     }
     content.push({ type: "input_text", text: req.prompt });
     const body = {
-      model: this.effectiveModel(req.model || "gpt-5.5"),
+      model: this.effectiveModel(req.model || (await this.pickSearchModel())),
       stream: true,
       store: false,
       instructions:

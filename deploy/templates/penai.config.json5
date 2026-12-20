@@ -53,11 +53,12 @@
     // Đổi model theo gói của bạn (xem danh sách thật trong Dashboard → Agents).
     models: {
       "penai-fast": { route: [
-        { provider: "codex", model: "gpt-5.5" },
-        { provider: "codex", model: "gpt-5.4" },
+        { provider: "codex", model: "gpt-6-luna" },
+        { provider: "codex", model: "gpt-5.6-luna" },
       ] },
       "penai-smart": { route: [
-        { provider: "codex", model: "gpt-5.5" },
+        { provider: "codex", model: "gpt-6-sol" },
+        { provider: "codex", model: "gpt-5.6-sol" },
         { provider: "claude-code", model: "sonnet" },
         { provider: "antigravity", model: "gemini-3.7-flash-high" },
       ] },

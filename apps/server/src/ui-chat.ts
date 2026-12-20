@@ -116,7 +116,7 @@ export const CHAT_UI = String.raw`
     m.appendChild(root);
     var log = $("#log", root), inp = $("#msg", root), sendBtn = $("#cxSend", root), agentSel = $("#cxAgent", root), pend = $("#pend", root), down = $("#cxDown", root);
     $("#cxHint", root).textContent = cxTouch() ? "" : "Enter để gửi · Shift+Enter xuống dòng · dán hoặc kéo thả ảnh/file vào đây";
-    state.agents.forEach(function (a) { agentSel.appendChild(el("option", { value: a.key }, esc(isMember() ? a.name : a.name + " · " + a.model))); });
+    state.agents.forEach(function (a) { agentSel.appendChild(el("option", { value: a.key }, esc(isMember() ? a.name : a.name + " · " + (a.model || "chưa chọn model")))); });
     agentSel.value = C.agentKey;
     if (state.agents.length < 2) agentSel.style.display = "none";
 
@@ -229,6 +229,12 @@ export const CHAT_UI = String.raw`
     function emptyState() {
       var a = null; for (var i = 0; i < state.agents.length; i++) if (state.agents[i].key === agentSel.value) a = state.agents[i];
       var box = el("div", { "class": "cx-empty" });
+      if (a && !a.model) {
+        box.innerHTML = "<h3>Trợ lý chưa chọn model AI</h3><div class='muted'>" + (isMember()
+          ? "Nhờ quản trị viên chọn model cho trợ lý này rồi quay lại chat."
+          : "1. Vào <a href='#/providers'>Providers</a> kết nối AI (ChatGPT, Claude, HoiAI…).<br>2. Vào <a href='#/agents'>Agents</a> → Cấu hình “" + esc(a.name) + "” → chọn model → Lưu.<br>3. Quay lại đây để chat.") + "</div>";
+        log.appendChild(box); return;
+      }
       box.innerHTML = "<h3>Bạn cần gì hôm nay?</h3><div class='muted'>" + esc(a ? "Đang trò chuyện với " + a.name + "." : "") + " Gửi câu hỏi, dán ảnh hoặc đính kèm file để trợ lý xử lý.</div>";
       var sg = el("div", { "class": "cx-sugg" });
       ["Tóm tắt giúp tôi tài liệu này", "Soạn tin nhắn trả lời khách", "Lập kế hoạch công việc tuần này"].forEach(function (t) {

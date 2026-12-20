@@ -4,6 +4,17 @@
 (tăng số LỚN khi có thay đổi phải làm thêm bước thủ công lúc nâng cấp; số VỪA khi thêm tính năng;
 số NHỎ khi sửa lỗi).
 
+## 1.31.7 — 2026-12-21
+
+- **Bản cài mới: trợ lý đầu tiên không còn đặt sẵn model.** Trước đây luôn là `gpt-5.5`, model ChatGPT đã gỡ, nên câu chat đầu tiên báo lỗi. Nay để trống: kết nối AI ở **Providers**, vào **Agents → Cấu hình** chọn model rồi chat. Chưa chọn thì trang Chat và Agents nhắc rõ phải làm gì.
+- **Tạo ảnh bằng ChatGPT chạy lại** cho trợ lý dùng Claude / HoiAI và cho API `penai-image-codex`: PenAI tự chọn model nền đang có trên tài khoản thay vì cố định `gpt-5.5`.
+- Model bị ChatGPT gỡ hoặc gói không có: báo bằng tiếng Việt và chỉ chỗ đổi, thay cho JSON tiếng Anh.
+- Tên gọi tắt cho API (`penai-fast`, `penai-smart`) ở bản cài mới trỏ model đang còn dùng. Bản đã cài giữ cấu hình cũ: nếu API báo model không dùng được thì sửa `gpt-5.5` / `gpt-5.4` trong mục `api.models` của file cấu hình (`/etc/penai/penai.config.json5`) rồi `sudo penai restart`.
+
+Trợ lý đang chạy không bị đổi gì. Trợ lý nào còn để `gpt-5.5` thì vào Agents → Cấu hình chọn model khác.
+
+Cập nhật: `sudo penai update` hoặc Dashboard → Nâng cấp. Không có migration.
+
 ## 1.31.6 — 2026-12-20
 
 - **Landing page nhúng được video YouTube, Vimeo, TikTok, Facebook và Google Maps, phát ngay trên trang.** Trước đây khung video luôn đen vì lớp cách ly bảo vệ Dashboard chặn luôn trình phát. Nay trang có nhúng và không dùng JavaScript / form thì phát được; trang đã xuất bản từ trước cũng tự có hiệu lực, không cần lưu lại. Trang vừa nhúng vừa có JavaScript vẫn bị cách ly như cũ (khung đen): trợ lý được nhắc ngay khi lưu để viết lại bằng CSS.

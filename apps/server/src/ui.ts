@@ -776,7 +776,7 @@ export const INDEX_HTML = `<!doctype html>
       '<div style="flex:1"><label>Key (định danh) *</label><input id="nKey" placeholder="tự sinh từ tên" style="width:100%"><div class="muted" style="font-size:.75rem">Chữ thường không dấu, số, gạch ngang. Dùng trong API/kênh chat.</div></div></div>' +
       '<label style="margin-top:10px">Model *</label>' +
       '<div class="row"><select id="nProv" style="flex:1"></select><select id="nModel" style="flex:2"></select><input id="nModelFree" placeholder="hoặc gõ model id" style="flex:1"></div>' +
-      '<div class="muted" style="font-size:.75rem">Chọn provider rồi chọn model trong danh sách; provider không liệt kê model thì gõ tay (vd gpt-5.5).</div>' +
+      '<div class="muted" style="font-size:.75rem">Chọn provider rồi chọn model trong danh sách; provider không liệt kê model thì gõ tay.</div>' +
       '<div class="row" style="margin-top:10px"><div><label>Thinking (suy luận)</label><select id="nThink"><option value="off">off — nhanh nhất</option><option value="minimal">minimal</option><option value="low">low</option><option value="medium">medium — cân bằng</option><option value="high">high — kỹ nhất</option></select></div>' +
       '<div><label>Max vòng lặp tool</label><input id="nIter" type="number" value="50" min="1" max="100" style="width:90px"></div></div>' +
       '<label style="display:flex;align-items:center;gap:7px;margin-top:10px"><input id="nWsMem" type="checkbox" checked style="flex:0"> Dùng Workspace Semantic <span class="muted">— kiến thức chung của workspace</span></label>' +
@@ -939,6 +939,7 @@ export const INDEX_HTML = `<!doctype html>
     function load() {
       api("/v1/agents").then(function (j) {
         listC.innerHTML = "<h3>Danh sách</h3>";
+        state.agents = j.agents; // Chat thấy ngay model vừa chọn
         if (!j.agents.length) {
           listC.innerHTML += '<div class="muted">Chưa có agent nào — bấm "＋ Tạo agent" ở trên.</div>';
           return;
@@ -948,7 +949,7 @@ export const INDEX_HTML = `<!doctype html>
           var promptPreview = (a.systemPrompt || "").replace(/\\s+/g, " ").slice(0, 60);
           tr.innerHTML =
             "<td><code>" + esc(a.key) + "</code></td><td>" + esc(a.name) + "</td>" +
-            "<td><span class='pill'>" + esc(a.provider) + "</span> <code>" + esc(a.model) + "</code></td>" +
+            (a.model ? "<td><span class='pill'>" + esc(a.provider) + "</span> <code>" + esc(a.model) + "</code></td>" : "<td><span class='err'>Chưa chọn model</span></td>") +
             "<td><span class='pill'>" + esc(a.thinkingLevel || "off") + "</span></td>" +
             "<td><span class='pill " + (a.workspaceMemoryEnabled === false ? "" : "ok") + "'>" + (a.workspaceMemoryEnabled === false ? "Tắt" : "Bật") + "</span></td>" +
             "<td class='muted' style='max-width:220px'>" + (promptPreview ? esc(promptPreview) + "…" : "<i>(trống)</i>") + "</td>";
