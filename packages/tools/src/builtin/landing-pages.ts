@@ -3,6 +3,7 @@ import { dirname } from "node:path";
 import { z } from "zod";
 import type { ToolHandler } from "../registry.js";
 import { slugify } from "../skill-frontmatter.js";
+import { LANDING_EMBED_NOTE, landingEmbedMode } from "../landing-embed.js";
 import { assertWritable, resolveWorkPathChecked } from "../workspace-paths.js";
 
 const MAX_HTML_BYTES = 2 * 1024 * 1024;
@@ -20,7 +21,10 @@ export const saveLandingPageTool: ToolHandler<typeof saveSchema> = {
   name: "landing_page_save",
   description:
     "Tao moi hoac cap nhat landing page cong khai tu mot file HTML trong workspace. " +
-    "Dung cung slug de sua trang da co; tra ve URL xem truc tiep tren domain PenAI.",
+    "Dung cung slug de sua trang da co; tra ve URL xem truc tiep tren domain PenAI. " +
+    "Nhúng video YouTube/Vimeo/TikTok hoặc Google Maps phát ngay trên trang: dùng <iframe src=\"https://www.youtube.com/embed/<ID>\" " +
+    "allow=\"encrypted-media; picture-in-picture; fullscreen\" allowfullscreen> (không đặt sandbox hay referrerpolicy), và trang đó " +
+    "KHÔNG được có JavaScript, thuộc tính onclick…, hay <form> — làm menu, hiệu ứng bằng CSS.",
   schema: saveSchema,
   async execute(args, toolCtx) {
     if (!toolCtx.landingPages) throw new Error("Landing page chua duoc bat");
@@ -32,11 +36,12 @@ export const saveLandingPageTool: ToolHandler<typeof saveSchema> = {
     if (!/<html[\s>]/i.test(html) || !/<body[\s>]/i.test(html)) {
       throw new Error("File phai la tai lieu HTML day du co the <html> va <body>");
     }
-    return toolCtx.landingPages.save({
+    const saved = await toolCtx.landingPages.save({
       slug: slugify(args.slug),
       title: args.title.trim(),
       html,
     });
+    return landingEmbedMode(html) === "needs-static" ? saved + LANDING_EMBED_NOTE : saved;
   },
 };
 

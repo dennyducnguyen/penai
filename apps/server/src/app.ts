@@ -270,6 +270,7 @@ import {
 import {
   assertRealPathInside,
   extractDocumentText,
+  landingHeaders,
   parseSkillFrontmatter,
   slugify,
   type ToolRegistry,
@@ -874,6 +875,7 @@ export function buildApp(deps: AppDeps): FastifyInstance {
   // Landing page public. Cho phep inline CSS/JS theo yeu cau, nhung KHONG cap
   // allow-same-origin: document mang opaque origin, khong doc duoc cookie,
   // localStorage hay goi API Dashboard nhu mot trang cung origin binh thuong.
+  // Trang nhúng video thì khác: xem landing-embed.ts (gỡ sandbox nhưng cấm hẳn JS + form).
   app.get("/landing/:id/:slug", async (req, reply) => {
     const { id } = req.params as { id: string; slug: string };
     if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(id)) {
@@ -885,15 +887,8 @@ export function buildApp(deps: AppDeps): FastifyInstance {
     }
     return reply
       .header("x-content-type-options", "nosniff")
-      .header("referrer-policy", "no-referrer")
+      .headers(landingHeaders(page.html))
       .header("cache-control", "public, max-age=60")
-      .header(
-        "content-security-policy",
-        "sandbox allow-scripts allow-forms allow-popups allow-modals allow-downloads; " +
-          "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline' https:; " +
-          "img-src https: data: blob:; font-src https: data:; media-src https: data: blob:; " +
-          "connect-src https:; frame-src https:; form-action https:; base-uri 'none'; object-src 'none'",
-      )
       .type("text/html; charset=utf-8")
       .send(page.html);
   });
