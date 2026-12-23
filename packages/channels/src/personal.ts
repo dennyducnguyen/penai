@@ -41,6 +41,8 @@ export function personalPlatformLabel(kind: string): string {
  * Bề mặt chung của các kênh cá nhân (ZaloPersonalChannel, WhatsappPersonalChannel) —
  * Inbox, MCP server và trang Channels chỉ làm việc qua giao diện này.
  */
+import type { ZaloMember } from "./zalo-mentions.js";
+
 export interface PersonalChannel extends Channel {
   status(): ZaloPersonalStatus;
   isConnected(): boolean;
@@ -66,7 +68,10 @@ export interface PersonalChannel extends Channel {
     source: ZaloSendSource;
     webUserId?: string;
     threadName?: string;
+    mentions?: ZaloMember[];
   }): Promise<string[]>;
+  /** Chỉ Zalo: thành viên của nhóm, để gắn thẻ. */
+  groupMembers?(threadId: string): Promise<ZaloMember[]>;
   sendTestMessage(threadId: string, peerKind: "direct" | "group", text: string): Promise<void>;
   setAutoReaction(v: "heart" | "like" | null): void;
   getAutoReaction(): "heart" | "like" | null;

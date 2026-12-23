@@ -8,6 +8,7 @@ export * from "./discord.js";
 export * from "./slack.js";
 export * from "./whatsapp.js";
 export * from "./zalo.js";
+export * from "./zalo-mentions.js";
 export * from "./zalo-personal.js";
 export * from "./whatsapp-personal.js";
 export * from "./personal.js";

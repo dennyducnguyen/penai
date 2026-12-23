@@ -69,6 +69,8 @@ import {
   isZaloReactionKey,
   parseAutoReaction,
   ZALO_REACTIONS,
+  planZaloTags,
+  type ZaloMember,
   type ZaloReactionKey,
   type ChannelReaction,
   type ChannelContact,
@@ -650,6 +652,8 @@ export interface InboxSendRequest {
   source: ZaloSendSource;
   webUserId?: string;
   threadName?: string;
+  /** Gắn thẻ thành viên nhóm Zalo; "@<name>" đã có trong text. */
+  mentions?: ZaloMember[];
   /** Hội thoại bình luận: trả lời bình luận này / nhắn riêng người bình luận */
   comment?: { id: string; private?: boolean };
 }
@@ -703,6 +707,7 @@ export async function sendInbox(dataDir: string, req: InboxSendRequest): Promise
     source: req.source,
     ...(req.webUserId ? { webUserId: req.webUserId } : {}),
     ...(req.threadName ? { threadName: req.threadName } : {}),
+    ...(req.mentions?.length ? { mentions: req.mentions } : {}),
     ...(req.comment ? { comment: req.comment } : {}),
   });
   return { msgIds };
@@ -720,6 +725,8 @@ const SendBody = z
     text: z.string().max(10_000).optional(),
     image: z.string().max(15_000_000).optional(),
     peerKind: z.enum(["direct", "group"]).optional(),
+    /** Nhóm Zalo: tên (hoặc uid) thành viên cần gắn thẻ */
+    mentions: z.array(z.string().trim().min(1).max(100)).max(20).optional(),
     /** Hội thoại bình luận: id tin (trong Inbox) của bình luận cần trả lời */
     replyTo: z.union([z.string().regex(/^\d{1,20}$/), z.number().int().positive()]).optional(),
     /** true = nhắn riêng (Messenger/Direct) cho người viết bình luận replyTo */
@@ -919,18 +926,35 @@ export function registerInboxRoutes(app: FastifyInstance, deps: { db: Db; dataDi
       return reply.code(400).send({ error: "Nhắn riêng cần chọn một bình luận" });
     }
     try {
+      let text = parsed.data.text?.trim() ? parsed.data.text : undefined;
+      let mentions: ZaloMember[] | undefined;
+      if (parsed.data.mentions?.length) {
+        const rt = personalRuntime(channelId);
+        if (peerKind !== "group" || !rt?.groupMembers) return reply.code(400).send({ error: "Gắn thẻ chỉ dùng được trong nhóm Zalo cá nhân", code: "TAG_NOT_SUPPORTED" });
+        if (!text) return reply.code(400).send({ error: "Gắn thẻ cần có nội dung tin" });
+        const members = await rt.groupMembers(threadId);
+        const plan = planZaloTags(text, parsed.data.mentions, members);
+        // Sai một tên thì chưa gửi gì: tin đã gửi không sửa thẻ được nữa.
+        if (plan.missing.length || plan.ambiguous.length)
+          return reply.code(400).send({
+            error: [plan.missing.length ? `Không thấy trong nhóm: ${plan.missing.join(", ")}` : "", ...plan.ambiguous.map((x) => `"${x.name}" khớp nhiều người: ${x.matches.slice(0, 5).join(", ")}`)].filter(Boolean).join(". ") + ". Chưa gửi tin.",
+            code: "TAG_NOT_FOUND", members: members.slice(0, 200).map((m) => m.name),
+          });
+        text = plan.text; mentions = plan.mentions;
+      }
       const out = await sendInbox(dataDir, {
         channelId,
         workspaceId: req.authCtx.workspaceId,
         threadId,
         peerKind,
-        ...(parsed.data.text?.trim() ? { text: parsed.data.text } : {}),
+        ...(text ? { text } : {}),
+        ...(mentions?.length ? { mentions } : {}),
         ...(parsed.data.image ? { image: parsed.data.image } : {}),
         source: "web",
         webUserId: req.authCtx.userId,
         ...(comment ? { comment } : {}),
       });
-      return { sent: true, msgIds: out.msgIds };
+      return { sent: true, msgIds: out.msgIds, ...(mentions?.length ? { tagged: mentions.map((m) => m.name) } : {}) };
     } catch (err) {
       return sendError(reply, err, channelId);
     }

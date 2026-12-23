@@ -195,7 +195,7 @@ Gọi bằng khóa `psk_…` (Dashboard → Khóa API) hoặc phiên Dashboard.
 - Từ 1.9.0 địa chỉ chung là `/v1/inbox/…` (dùng cho cả WhatsApp cá nhân); `/v1/zalo-inbox/…` dưới đây vẫn chạy y như cũ.
 - `GET /v1/zalo-inbox/channels` · `GET /v1/zalo-inbox/events` (SSE realtime)
 - `GET /v1/zalo-inbox/:channelId/threads?q=&kind=&unread=1` · `GET …/threads/:threadId/messages?before=&limit=`
-- `POST …/threads/:threadId/send` `{ text?, image? }` · `POST …/new` `{ to? | phone?, peerKind?, text?, image? }`
+- `POST …/threads/:threadId/send` `{ text?, image?, mentions? }` — `mentions`: tên hoặc uid thành viên cần gắn thẻ (chỉ nhóm). Trong `text` đã viết `@tên` thì gắn vào đúng chỗ đó, chưa có thì thêm ở đầu tin. Tên không có hoặc khớp nhiều người → trả 400 kèm danh sách thành viên, chưa gửi gì · `POST …/new` `{ to? | phone?, peerKind?, text?, image? }`
 - `POST …/threads/:threadId/read` · `PUT …/threads/:threadId/ai` `{ mode?: "auto"|"off", resume?: true }`
 - `POST …/threads/:threadId/messages/:messageId/react` `{ reaction: "heart"|"like"|"haha"|"wow"|"cry"|"angry"|"none" }`
 - `GET …/find-phone?phone=` · `POST …/sync-contacts` (Vận hành+) · `PUT …/settings` (Quản trị) `{ enabled?, pauseMinutes?, mcpReadMessages?, autoReaction?: "off"|"heart"|"like" }`
