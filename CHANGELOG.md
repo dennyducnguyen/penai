@@ -4,6 +4,12 @@
 (tăng số LỚN khi có thay đổi phải làm thêm bước thủ công lúc nâng cấp; số VỪA khi thêm tính năng;
 số NHỎ khi sửa lỗi).
 
+## 1.32.0 — 2026-12-24
+
+- **Gửi tin qua API gắn thẻ được thành viên nhóm Zalo.** `POST /v1/inbox/:channelId/threads/:threadId/send` nhận thêm `mentions`, ví dụ `{ "text": "@Lan Anh 17h xe tới nhé", "mentions": ["Lan Anh"] }`. Người được gắn thẻ nhận thông báo như khi gõ @ trên điện thoại. Tên không có trong nhóm hoặc trùng nhiều người thì PenAI báo lại và chưa gửi tin. Chỉ dùng cho nhóm của kênh Zalo cá nhân.
+
+Cập nhật: `sudo penai update` hoặc Dashboard → Nâng cấp. Không có migration.
+
 ## 1.31.7 — 2026-12-21
 
 - **Bản cài mới: trợ lý đầu tiên không còn đặt sẵn model.** Trước đây luôn là `gpt-5.5`, model ChatGPT đã gỡ, nên câu chat đầu tiên báo lỗi. Nay để trống: kết nối AI ở **Providers**, vào **Agents → Cấu hình** chọn model rồi chat. Chưa chọn thì trang Chat và Agents nhắc rõ phải làm gì.

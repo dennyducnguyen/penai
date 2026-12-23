@@ -14,6 +14,7 @@ import {
 import { BoundedRunner } from "./bounded-runner.js";
 import { ZaloSendGate, isZaloSendRequest } from "./zalo-send-gate.js";
 import { stripToPlain } from "./format.js";
+import { zaloMentionsIn, type ZaloMember } from "./zalo-mentions.js";
 import type {
   Channel,
   ChannelContact,
@@ -407,6 +408,7 @@ export class ZaloPersonalChannel implements Channel {
   private demoThreadSet: Set<string>;
   private observed = new Map<string, ZaloObservedPeer>();
   private groupNames = new Map<string, string>();
+  private memberCache = new Map<string, { at: number; list: ZaloMember[] }>();
   /** Kênh tắt "yêu cầu pairing" → DM mở cho mọi người; nhóm vẫn gate theo demo threads. */
   private openDirect: boolean;
   /**
@@ -720,6 +722,8 @@ export class ZaloPersonalChannel implements Channel {
     webUserId?: string;
     /** Tên người/nhóm nhận (nếu biết) — để hội thoại mới trong Inbox có tên. */
     threadName?: string;
+    /** Gắn thẻ thành viên (chỉ nhóm): chữ "@<name>" phải có sẵn trong `text`. */
+    mentions?: ZaloMember[];
   }): Promise<string[]> {
     if (!this.api) throw new ZaloNotConnectedError();
     const type = input.peerKind === "group" ? ThreadType.Group : ThreadType.User;
@@ -727,7 +731,7 @@ export class ZaloPersonalChannel implements Channel {
     this.pendingThreadName = input.threadName ?? "";
     try {
       if (input.text?.trim()) {
-        ids.push(...(await this.sendText(input.threadId, type, input.text, input.source, input.webUserId)));
+        ids.push(...(await this.sendText(input.threadId, type, input.text, input.source, input.webUserId, input.peerKind === "group" ? input.mentions : undefined)));
       }
       if (input.filePaths?.length) {
         ids.push(
@@ -738,6 +742,28 @@ export class ZaloPersonalChannel implements Channel {
       this.pendingThreadName = "";
     }
     return ids;
+  }
+
+  /** Thành viên của nhóm (mã + tên hiển thị), nhớ 10 phút; không tính chính tài khoản này. Lỗi Zalo thì ném ra cho nơi gọi báo. */
+  async groupMembers(threadId: string): Promise<ZaloMember[]> {
+    if (!this.api) throw new ZaloNotConnectedError();
+    const hit = this.memberCache.get(threadId);
+    if (hit && Date.now() - hit.at < 10 * 60_000) return hit.list;
+    const detail = await this.api.getGroupInfo([threadId]);
+    const g = detail.gridInfoMap[threadId] as unknown as { memVerList?: string[]; currentMems?: Array<{ id?: string; dName?: string; zaloName?: string }> } | undefined;
+    let list = (g?.currentMems ?? []).map((m) => ({ uid: String(m.id ?? ""), name: String(m.dName || m.zaloName || "") })).filter((m) => m.uid);
+    if (!list.length) {
+      const uids = (g?.memVerList ?? []).map((v) => String(v).split("_")[0]!).filter(Boolean);
+      for (let i = 0; i < Math.min(uids.length, 500); i += 50) {
+        const res = (await this.api.getUserInfo(uids.slice(i, i + 50))) as unknown as { changed_profiles?: Record<string, Record<string, unknown>>; unchanged_profiles?: Record<string, Record<string, unknown>> };
+        for (const p of [...Object.entries(res.changed_profiles ?? {}), ...Object.entries(res.unchanged_profiles ?? {})])
+          list.push({ uid: String(p[1]?.userId ?? p[0].split("_")[0]), name: String(p[1]?.displayName || p[1]?.zaloName || "") });
+      }
+    }
+    const me = this.accountInfo()?.id;
+    list = [...new Map(list.filter((m) => m.uid !== me && m.name).map((m) => [m.uid, m])).values()];
+    if (list.length) this.memberCache.set(threadId, { at: Date.now(), list });
+    return list;
   }
 
   setAutoReaction(v: "heart" | "like" | null): void {
@@ -1477,11 +1503,15 @@ export class ZaloPersonalChannel implements Channel {
     text: string,
     source: ZaloSendSource = "agent",
     webUserId?: string,
+    mentions?: ZaloMember[],
   ): Promise<string[]> {
     if (!this.api) throw new ZaloNotConnectedError();
     const all: string[] = [];
+    let left = mentions ?? [];
     for (const chunk of chunkZaloText(text)) {
-      const ids = sentMessageIds(await this.api.sendMessage({ msg: chunk }, threadId, type));
+      const tags = left.length ? zaloMentionsIn(chunk, left) : [];
+      left = left.filter((m) => !tags.some((t) => t.uid === m.uid));
+      const ids = sentMessageIds(await this.api.sendMessage({ msg: chunk, ...(tags.length ? { mentions: tags } : {}) }, threadId, type));
       this.logSent(ids, threadId, type, source, webUserId, { contentType: "text", text: chunk });
       all.push(...ids);
     }
