@@ -58,6 +58,8 @@ export type InboxSendSource = "agent" | "web" | "mcp" | "api";
 export interface InboxChannel extends Channel {
   isConnected(): boolean;
   accountInfo(): InboxAccount | null;
+  /** Kênh đang chạy nhưng thiếu điều kiện (vd gói Zalo OA không cho gửi) — hiện ở danh sách kênh và Inbox. */
+  warning?(): string | null;
   /** Bỏ trống = kênh cá nhân (đủ mọi tính năng). */
   inboxCapabilities?(): InboxCapabilities;
   /** Gửi có chủ đích từ người trực (web), MCP, REST. Trả mã các tin đã gửi. */

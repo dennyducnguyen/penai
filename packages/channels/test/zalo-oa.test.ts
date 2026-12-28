@@ -9,6 +9,7 @@ import {
   parseZaloOaEvent,
   serializeZaloOaCredentials,
   verifyZaloOaSignature,
+  zaloOaPlanWarning,
   type ChannelMessageLog,
   type InboundMessage,
   type InboundResult,
@@ -77,6 +78,7 @@ describe("Zalo OA", () => {
       if (url.includes("zdn.vn")) return new Response(new Uint8Array(url.includes("doc") ? Buffer.from("noi dung") : JPG), { headers: { "content-type": "application/octet-stream" } });
       if (url.includes("/oa/access_token")) return Response.json({ access_token: "at2", refresh_token: "rt2", expires_in: "90000" });
       if (url.includes("/user/detail")) return Response.json({ error: 0, data: { display_name: "Lan Anh", avatar: "https://s120-ava-talk.zadn.vn/a.jpg" } });
+      if (url.includes("/getoa")) return Response.json({ error: 0, data: { oaid: OA, package_name: "Tăng trưởng" } });
       if (url.includes("/upload/image")) return Response.json({ error: 0, data: { attachment_id: "att1" } });
       if (url.includes("/upload/file")) return Response.json({ error: 0, data: { token: "ftok" } });
       return Response.json({ error: 0, data: { message_id: `out${++sentN}` } });
@@ -227,6 +229,38 @@ describe("Zalo OA", () => {
     await expect(c.sendManual({ threadId: USER, peerKind: "direct", text: "x", source: "web" })).rejects.toMatchObject({ platformRejected: true, message: expect.stringContaining("7 ngày") });
     expect(c.status().lastSendError).toContain("-230");
     expect(logs).toHaveLength(0);
+  });
+
+  it("gói không có OpenAPI: cảnh báo; nâng gói xong thì hết cảnh báo và tự đọc lại tên khách", async () => {
+    let upgraded = false;
+    answer = (x) => {
+      if (x.url.includes("/getoa")) return { error: 0, data: { oaid: OA, package_name: upgraded ? "Tăng trưởng" : "Cơ bản" } };
+      return upgraded || !x.url.includes("openapi.zalo.me") ? undefined : { error: -224, message: "upgrade" };
+    };
+    const onPeerProfile = vi.fn();
+    reply = { kind: "reply", text: "Dạ có" };
+    const c = make({}, { onPeerProfile, listUnnamedThreads: async () => [USER], onError: () => {} });
+    await c.start();
+    await c.recheck();
+    expect(c.isConnected()).toBe(true);
+    expect(c.warning()).toContain("(Cơ bản) không có OpenAPI");
+    await push(c, event("user_send_text", { text: "có ai không" }));
+    // Không biết tên thì không gửi mã số làm tên hội thoại (tránh đè tên đã có)
+    expect(logs).toHaveLength(1);
+    expect(logs[0]!.threadName).toBeUndefined();
+    expect(onPeerProfile).not.toHaveBeenCalled();
+
+    upgraded = true;
+    await c.tick();
+    await c.recheck();
+    expect(c.warning()).toBeNull();
+    expect(c.status().packageName).toBe("Tăng trưởng");
+    expect(onPeerProfile).toHaveBeenCalledWith(expect.objectContaining({ threadId: USER, name: "Lan Anh" }));
+  });
+
+  it("đoán theo tên gói chỉ với gói chắc chắn không có OpenAPI", () => {
+    for (const p of ["Cơ bản", "Tiêu chuẩn", "Gói OA Tiêu chuẩn"]) expect(zaloOaPlanWarning(p)).toBeTruthy();
+    for (const p of ["Tăng trưởng", "Toàn diện", "Nâng cao", ""]) expect(zaloOaPlanWarning(p)).toBeNull();
   });
 
   it("tin OA gửi đi: của PenAI thì bỏ qua, người trực OA → app, lời chào tự động → api", async () => {

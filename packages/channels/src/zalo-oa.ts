@@ -186,6 +186,14 @@ export async function fetchZaloOaInfo(accessToken: string): Promise<ZaloOaInfo> 
   return { oaId: str(d.oaid) || str(d.oa_id), name: str(d.name), avatar: str(d.avatar), packageName: str(d.package_name) };
 }
 
+/** Gói theo bảng giá Zalo từ 06/2026 không kèm OpenAPI. Tên gói lạ → null (không đoán, chờ Zalo trả -224). */
+export function zaloOaPlanWarning(packageName: string): string | null {
+  return /^(gói\s+)?(oa\s+)?(cơ bản|tiêu chuẩn|miễn phí)$/i.test(packageName.trim().normalize("NFC")) ? planText(packageName.trim()) : null;
+}
+
+const planText = (name: string) =>
+  `Gói OA hiện tại${name ? ` (${name})` : ""} không có OpenAPI: PenAI chỉ nhận được tin, không gửi trả lời và không đọc được tên khách. Nâng lên gói Tăng trưởng trở lên tại zalo.solutions/oa/pricing.`;
+
 // ===== Webhook =====
 
 export function verifyZaloOaSignature(rawBody: string, header: string | undefined, input: { appId: string; timestamp: string; oaSecretKey: string }): boolean {
@@ -302,6 +310,9 @@ export interface ZaloOaStatus {
   account: InboxAccount | null;
   /** Lỗi phải kết nối lại mới hết */
   authError: string | null;
+  /** Gói OA không có OpenAPI: nhận được tin nhưng không gửi, không đọc được tên khách */
+  planWarning: string | null;
+  packageName: string;
   refreshError: string | null;
   tokenExpiresAt: string | null;
   lastWebhookAt: string | null;
@@ -326,6 +337,10 @@ export class ZaloOaChannel implements InboxChannel {
   private lastSendError: string | null = null;
   private lastWebhookAt: Date | null = null;
   private webhookError: string | null = null;
+  private packageName: string;
+  /** Zalo có cho dùng OpenAPI không: null = chưa biết (đoán theo tên gói) */
+  private apiAllowed: boolean | null = null;
+  private checking: Promise<void> | null = null;
   private seen = new Map<string, number>();
   private sent = new Map<string, number>();
   private profiles = new Map<string, { name: string; at: number }>();
@@ -338,6 +353,7 @@ export class ZaloOaChannel implements InboxChannel {
     this.name = deps.name;
     this.creds = parseZaloOaCredentials(deps.token);
     const avatar = str(deps.config["oaAvatar"]);
+    this.packageName = str(deps.config["oaPackage"]);
     this.oa = { id: str(deps.config["oaId"]), name: str(deps.config["oaName"]) || deps.name, ...(avatar ? { avatar } : {}) };
   }
 
@@ -352,7 +368,7 @@ export class ZaloOaChannel implements InboxChannel {
     }
     this.timer = setInterval(() => void this.tick(), TICK_MS);
     this.timer.unref?.();
-    void this.tick();
+    void this.tick().then(() => this.recheck());
   }
 
   /** Chờ lượt gia hạn đang chạy ghi xong token — bản kênh mới phải đọc được token mới nhất. */
@@ -376,9 +392,58 @@ export class ZaloOaChannel implements InboxChannel {
   async tick(): Promise<void> {
     if (!this.running) return;
     if (this.unsaved) await this.saveCreds().catch(() => {});
+    if (this.planWarning()) void this.recheck();
     if (this.creds.expiresAt - Date.now() > REFRESH_BEFORE_MS) return;
     if (Date.now() - this.rejectedAt < REJECT_RETRY_MS) return;
     await this.refresh().catch(() => {}); // lỗi đã ghi trong refresh()
+  }
+
+  /** Đọc lại gói OA rồi tên của những khách còn hiện mã số (khởi động, đang vướng gói, người dùng bấm kiểm tra). */
+  recheck(): Promise<void> {
+    this.checking ??= this.doRecheck()
+      .catch((err: unknown) => logger.warn(`zalo_oa.recheck (${this.name}): ${(err as Error).message}`))
+      .finally(() => {
+        this.checking = null;
+      });
+    return this.checking;
+  }
+
+  private async doRecheck(): Promise<void> {
+    if (!this.isConnected()) return;
+    const d = await this.api("/v2.0/oa/getoa", { timeoutMs: 10_000 }).catch(() => null);
+    const name = str(d?.package_name);
+    if (name && name !== this.packageName) {
+      logger.info(`zalo_oa.package (${this.name}): ${this.packageName || "?"} → ${name}`);
+      this.packageName = name;
+      // Vừa đổi gói: bỏ kết luận cũ, lần gọi tới sẽ cho biết
+      this.apiAllowed = null;
+    }
+    for (const threadId of (await this.deps.listUnnamedThreads?.()) ?? []) {
+      if (!this.running) return;
+      this.profiles.delete(threadId);
+      await this.profile(threadId);
+      if (this.apiAllowed === false) return; // gói chưa mở API, hỏi tiếp cũng vậy
+    }
+  }
+
+  private planWarning(): string | null {
+    if (this.apiAllowed === true) return null;
+    return this.apiAllowed === false ? planText(this.packageName) : zaloOaPlanWarning(this.packageName);
+  }
+
+  /** Điều quản trị viên cần biết ngay ở danh sách kênh + Inbox. */
+  warning(): string | null {
+    return this.authError ?? this.planWarning();
+  }
+
+  /** Ghi nhận Zalo có cho dùng OpenAPI không. Vừa được mở lại → đọc lại tên khách. */
+  private noteApi(allowed: boolean): void {
+    const reopened = allowed && this.apiAllowed === false;
+    this.apiAllowed = allowed;
+    if (reopened) {
+      logger.info(`zalo_oa.api (${this.name}): OpenAPI dùng được trở lại`);
+      void this.recheck();
+    }
   }
 
   private refresh(): Promise<void> {
@@ -458,6 +523,8 @@ export class ZaloOaChannel implements InboxChannel {
       connected: this.isConnected(),
       account: this.accountInfo(),
       authError: this.authError,
+      planWarning: this.planWarning(),
+      packageName: this.packageName,
       refreshError: this.refreshError,
       tokenExpiresAt: this.creds.expiresAt ? new Date(this.creds.expiresAt).toISOString() : null,
       lastWebhookAt: this.lastWebhookAt?.toISOString() ?? null,
@@ -515,9 +582,10 @@ export class ZaloOaChannel implements InboxChannel {
 
   private async onCustomer(ev: ZaloOaEvent): Promise<void> {
     const threadId = ev.userId;
-    const senderName = (await this.profile(threadId)) || threadId;
+    const known = await this.profile(threadId);
+    const senderName = known || threadId;
     const media: InboundMedia[] = [];
-    const base = { threadId, peerKind: "direct" as const, direction: "in" as const, source: "peer" as const, senderId: threadId, senderName, sentAt: new Date(ev.timestamp), threadName: senderName };
+    const base = { threadId, peerKind: "direct" as const, direction: "in" as const, source: "peer" as const, senderId: threadId, senderName, sentAt: new Date(ev.timestamp), ...(known ? { threadName: known } : {}) };
     const meta = ev.quoteMsgId ? { replyToMid: ev.quoteMsgId } : {};
     const parts: LogContent[] = [];
     for (const a of ev.attachments) {
@@ -642,10 +710,13 @@ export class ZaloOaChannel implements InboxChannel {
     let at = Date.now();
     try {
       const d = await this.api(`/v3.0/oa/user/detail?data=${encodeURIComponent(JSON.stringify({ user_id: userId }))}`, { timeoutMs: 6_000 });
+      this.noteApi(true);
       name = str(d.display_name) || str(d.user_alias);
       const avatar = str(obj(d.avatars)["240"]) || str(d.avatar);
       if (name) this.deps.onPeerProfile?.({ threadId: userId, name, ...(avatar ? { avatar } : {}) });
     } catch (err) {
+      // Tin vẫn gửi được thì không kết luận theo lỗi của riêng API đọc tên
+      if ((err as ZaloOaError).code === -224 && this.apiAllowed !== true) this.noteApi(false);
       name = hit?.name ?? "";
       at -= 5 * 3600_000; // thử lại sau 1 giờ
       logger.warn(`zalo_oa.profile (${this.name}): ${(err as Error).message}`);
@@ -745,6 +816,7 @@ export class ZaloOaChannel implements InboxChannel {
       throw err;
     }
     this.lastSendError = null;
+    this.noteApi(true);
     if (mid) this.remember(this.sent, mid);
     this.deps.onMessageLog?.({
       threadId,
@@ -762,6 +834,7 @@ export class ZaloOaChannel implements InboxChannel {
   }
 
   private noteSendError(err: unknown): void {
+    if ((err as ZaloOaError).code === -224) this.noteApi(false);
     this.lastSendError = `${new Date().toISOString()} — ${(err as Error).message}`;
     logger.error(`zalo_oa.send (${this.name}): ${(err as Error).message}`);
   }

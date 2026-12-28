@@ -347,6 +347,7 @@ function ibxMsgs(tid: string) {
 async function inboxMock(path: string, method: string, json: (b: unknown, s?: number) => unknown) {
   if (path === "/v1/inbox/channels") return json({ channels: [
     { id: "c1", name: "Zalo bán hàng", platform: "Zalo", kind: "zalo_personal", connected: true, account: { id: "me", name: "Nguyễn Minh Đức" }, inbox: true, pauseMinutes: 30, autoReaction: "heart" },
+    { id: "zoa1", name: "Shop OA", platform: "Zalo OA", kind: "zalo", connected: true, warning: "Gói OA hiện tại (Cơ bản) không có OpenAPI: PenAI chỉ nhận được tin, không gửi trả lời và không đọc được tên khách. Nâng lên gói Tăng trưởng trở lên tại zalo.solutions/oa/pricing.", account: { id: "3886", name: "Shop OA" }, inbox: true, pauseMinutes: 30, autoReaction: null, photoAck: "ai", capabilities: { groups: false, phoneLookup: false, syncContacts: false, reactions: false, newConversation: false, mcp: false, files: true, photoAi: true } },
     { id: "fb1", name: "Thời Trang KOS", platform: "Facebook", kind: "facebook", connected: true, account: { id: "1065", name: "Thời Trang KOS" }, inbox: true, pauseMinutes: 30, autoReaction: null, photoAck: "ai",
       capabilities: { groups: false, phoneLookup: false, syncContacts: false, reactions: false, newConversation: false, mcp: false, files: true, photoAi: true } },
   ], canManage: true });
@@ -470,7 +471,7 @@ createServer(async (req, res) => {
   if (path === "/v1/channels/meta/connect") return json({ error: "Máy chủ giả: không kết nối thật" }, 400);
   if (/^\/v1\/channels\/[^/]+\/meta$/.test(path)) return json({ kind: "facebook", page: { id: "1065", name: "Thời Trang KOS", avatar: "", igAccountId: "", igUsername: "" }, hubUrl: "https://chat.hoiai.vn", webhookUrl: "http://127.0.0.1:" + port + "/webhooks/meta/fb1", registeredUrl: "", registeredAt: new Date().toISOString(), registerError: null, status: { running: true, connected: true, error: null, authError: null, lastWebhookAt: null, account: null } });
   if (path === "/v1/channels" && method === "GET") return json({ channels: [
-    { id: "zoa1", kind: "zalo", name: "Shop OA", agentId: "a1", agentKey: "tro-ly", agentName: "Trợ lý", enabled: true, requirePairing: false, config: { oaName: "Shop OA" } },
+    { id: "zoa1", kind: "zalo", name: "Shop OA", agentId: "a1", agentKey: "tro-ly", agentName: "Trợ lý", enabled: true, requirePairing: false, warning: "Gói OA hiện tại (Cơ bản) không có OpenAPI: PenAI chỉ nhận được tin, không gửi trả lời và không đọc được tên khách. Nâng lên gói Tăng trưởng trở lên tại zalo.solutions/oa/pricing.", config: { oaName: "Shop OA" } },
     { id: "fb1", kind: "facebook", name: "Thời Trang KOS", agentId: "a1", agentKey: "tro-ly", agentName: "Trợ lý", enabled: true, requirePairing: false, config: { pageId: "1065", pageName: "Thời Trang KOS" } },
     { id: "c1", kind: "zalo_personal", name: "Zalo bán hàng", agentId: "a1", agentKey: "tro-ly", agentName: "Trợ lý", enabled: true, requirePairing: true, config: {} },
   ], supportedKinds: ["telegram", "discord", "slack", "whatsapp", "zalo", "zalo_personal", "whatsapp_personal", "feishu", "msteams", "facebook", "instagram"] });
@@ -479,7 +480,7 @@ createServer(async (req, res) => {
   if (path === "/v1/channels/zalo-oa/info") return json({ webhookUrl: "http://127.0.0.1:" + port + "/webhooks/zalo", guideUrl: "https://help.penai.vn/zalo-oa/" });
   if (path === "/v1/channels/zalo-oa/verify-domain") return json({ path: "/zalo_verifierABC.html", url: null });
   if (path === "/v1/channels/zalo-oa/connect") return json({ channel: { id: "zoa1", kind: "zalo", name: "Shop OA" }, created: true, warnings: [] });
-  if (/^\/v1\/channels\/[^/]+\/zalo-oa$/.test(path)) return json({ oa: { id: "388613280878808645", name: "Shop OA", packageName: "Tăng trưởng" }, appId: "360846524940903967", webhookUrl: "", guideUrl: "", status: { running: true, connected: true, account: null, authError: null, refreshError: null, tokenExpiresAt: new Date(Date.now() + 20 * 3600_000).toISOString(), lastWebhookAt: new Date().toISOString(), webhookError: null, lastSendError: null } });
+  if (/^\/v1\/channels\/[^/]+\/zalo-oa(\/check)?$/.test(path)) return json({ oa: { id: "388613280878808645", name: "Shop OA", packageName: "Cơ bản" }, appId: "360846524940903967", webhookUrl: "", guideUrl: "", status: { running: true, connected: true, account: null, authError: null, planWarning: "Gói OA hiện tại (Cơ bản) không có OpenAPI: PenAI chỉ nhận được tin, không gửi trả lời và không đọc được tên khách. Nâng lên gói Tăng trưởng trở lên tại zalo.solutions/oa/pricing.", refreshError: null, tokenExpiresAt: new Date(Date.now() + 20 * 3600_000).toISOString(), lastWebhookAt: new Date().toISOString(), webhookError: null, lastSendError: null } });
   if (path === "/v1/meta-apps/ma1/pages") return json({ pages: [{ id: "1065", name: "Thời Trang KOS", avatar: "", facebookChannelId: "fb1", instagram: { id: "1784", username: "kosshop", name: "KOS", avatar: "", channelId: null } }] });
   // ----- Providers (giả) + Kết nối HoiAI bằng mã kích hoạt (lần hỏi thứ 3 thì "Đồng ý") -----
   if (path === "/v1/providers" && method === "GET") {

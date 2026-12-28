@@ -4,6 +4,14 @@
 (tăng số LỚN khi có thay đổi phải làm thêm bước thủ công lúc nâng cấp; số VỪA khi thêm tính năng;
 số NHỎ khi sửa lỗi).
 
+## 1.33.1 — 2026-12-28
+
+- **Zalo OA: cảnh báo khi gói OA không cho gửi tin.** Zalo chỉ mở OpenAPI từ gói **Tăng trưởng**; với gói Cơ bản hoặc Tiêu chuẩn, PenAI nhận được tin nhưng Zalo chặn trả lời. Nay hộp Thêm kênh nói rõ từ đầu, và Channels, Inbox, Kết nối OA hiện cảnh báo thay vì ghi "đã kết nối".
+- **Tự đọc lại tên khách** đang hiện dãy số khi gói OA đã mở API, không cần chờ khách nhắn tiếp. PenAI tự kiểm mỗi 10 phút, hoặc bấm **Kết nối OA → Kiểm tra lại với Zalo**.
+- Sửa lỗi tên khách Zalo OA có thể bị thay bằng dãy số khi Zalo tạm thời không cho đọc tên.
+
+Cập nhật: `sudo penai update` hoặc Dashboard → Nâng cấp. Không có migration.
+
 ## 1.33.0 — 2026-12-28
 
 - **Kênh Zalo OA dùng được lâu dài.** PenAI tự gia hạn token (trước đây khoảng 25 giờ là bot ngừng trả lời) và báo rõ khi Zalo từ chối gửi tin thay vì im lặng.

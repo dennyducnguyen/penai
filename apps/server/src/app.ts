@@ -204,6 +204,7 @@ import {
   isPersonalChannel,
   isPersonalChannelKind,
   isInboxChannelKind,
+  type InboxChannel,
   inboxPlatformLabel,
   isMetaChannelKind,
   type PersonalChannel,
@@ -1934,6 +1935,8 @@ export function buildApp(deps: AppDeps): FastifyInstance {
         agentName: agentById.get(c.agentId)?.name ?? null,
         enabled: c.enabled,
         requirePairing: c.requirePairing,
+        // Kênh chạy nhưng thiếu điều kiện (vd gói Zalo OA không có OpenAPI)
+        warning: (channelHandlers.get(c.id)?.channel as Partial<InboxChannel> | undefined)?.warning?.() ?? null,
         // config không chứa secret (secret nằm ở token_encrypted) — UI cần để sửa
         config: c.config ?? {},
       })),
