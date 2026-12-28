@@ -1663,6 +1663,7 @@ export const INDEX_HTML = `<!doctype html>
       '<div class="row" style="justify-content:space-between;align-items:center"><b>Cách nối Zalo OA</b><a href="' + esc(guide) + '" target="_blank" rel="noopener">📖 Hướng dẫn chi tiết từng bước</a></div>' +
       '<ol style="margin:6px 0 8px;padding-left:20px">' +
       '<li>Vào <a href="https://developers.zalo.me/apps" target="_blank" rel="noopener">developers.zalo.me</a>, tạo ứng dụng, bật <b>Đang hoạt động</b> và liên kết với OA. Gói OA phải có OpenAPI.</li>' +
+      '<li>Ở mục <b>Xác thực domain</b>, thêm <code>' + esc(webhook.split("/")[2] || "") + '</code>, chọn <b>Tải tệp HTML lên trang web của bạn</b>, tải tệp về rồi <button type="button" class="ghost sm" data-zvbtn>⬆ Tải tệp lên PenAI</button><input type="file" accept=".html,.htm,text/html" data-zvfile hidden> <span data-zvmsg></span></li>' +
       '<li>Ở mục <b>Webhook</b> của ứng dụng, dán địa chỉ bên dưới và chép <b>OA Secret Key</b>.</li>' +
       '<li>Bật các sự kiện <b>người dùng gửi tin nhắn</b> và <b>OA gửi tin nhắn</b>; tắt <b>Lọc cú pháp</b>.</li>' +
       '<li>Vào <b>Công cụ → API Explorer</b>, chọn <b>OA Access Token</b>, bấm Cho phép rồi chép <b>Refresh Token</b>.</li></ol>' +
@@ -1685,6 +1686,17 @@ export const INDEX_HTML = `<!doctype html>
     function show(url, guide) {
       box.innerHTML = zaloOaGuideHtml(url, guide);
       box.querySelector("[data-zurl]").onclick = function () { this.select(); };
+      var vf = box.querySelector("[data-zvfile]"), vm = box.querySelector("[data-zvmsg]");
+      box.querySelector("[data-zvbtn]").onclick = function () { vf.click(); };
+      vf.onchange = function () {
+        var f = vf.files[0]; vf.value = "";
+        if (!f) return;
+        if (f.size > 20000) { vm.innerHTML = '<span class="err">Tệp này không phải tệp xác thực của Zalo</span>'; return; }
+        vm.textContent = "Đang tải lên...";
+        f.text().then(function (t) { return api("/v1/channels/zalo-oa/verify-domain", { method: "POST", body: { fileName: f.name, content: t } }); })
+          .then(function (j) { vm.innerHTML = '<span class="ok">✓ Đã tải lên</span> (<a href="' + esc(j.url || j.path) + '" target="_blank" rel="noopener">xem tệp</a>) — quay lại Zalo bấm <b>Xác thực</b>.'; })
+          .catch(function (e) { vm.innerHTML = '<span class="err">' + esc(e.message) + "</span>"; });
+      };
       box.querySelector("[data-zcopy]").onclick = function () {
         var i = box.querySelector("[data-zurl]"); i.select();
         if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(i.value).then(function () { toast("Đã sao chép địa chỉ webhook"); }, function () { toast("Bấm Ctrl+C để chép", true); });

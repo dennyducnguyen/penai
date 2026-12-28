@@ -731,6 +731,7 @@ export function buildApp(deps: AppDeps): FastifyInstance {
       path.startsWith("/f/") || // link file công khai — token ngẫu nhiên là bằng chứng
       path.startsWith("/landing/") || // landing page public, HTML chay trong CSP sandbox
       path.startsWith("/webhooks/") ||
+      path.startsWith("/zalo_verifier") || // tệp xác thực tên miền của Zalo
       isMcpPublicPath(path) // PenAI MCP server + OAuth: tự xác thực bằng token riêng (mcp-server.ts)
     )
       return;
@@ -813,7 +814,7 @@ export function buildApp(deps: AppDeps): FastifyInstance {
   // Inbox Zalo cá nhân (trực chat nhiều người) + PenAI MCP server (Claude/ChatGPT gọi vào)
   registerInboxRoutes(app, { db, dataDir: deps.config.dataDir });
   registerMetaRoutes(app, { db });
-  registerZaloOaRoutes(app, { db });
+  registerZaloOaRoutes(app, { db, dataDir: deps.config.dataDir });
   registerMetaAppRoutes(app, { db });
   registerMcpServerRoutes(app, { db, dataDir: deps.config.dataDir, config: deps.config, workflows: getWorkflowService(deps), wsdb: getWsdbService(deps) });
 

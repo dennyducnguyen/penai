@@ -16,6 +16,10 @@ Hướng dẫn cho người dùng: <https://help.penai.vn/zalo-oa/>. File này g
 - Dừng kênh phải chờ lượt gia hạn ghi xong, và `applyChannelChange` đọc lại token từ database. Bỏ một trong hai là có lúc khởi động bằng Refresh Token đã dùng.
 - Một OA + một ứng dụng chỉ nên có một kênh trên toàn bộ các bản PenAI: hai nơi cùng gia hạn sẽ làm mất token của nhau.
 
+## Xác thực tên miền
+
+Tệp `zalo_verifier….html` người quản trị tải lên nằm ở `<dataDir>/zalo-verify/<mã>.html`, phục vụ công khai ở gốc tên miền với CSP `sandbox`.
+
 ## Webhook
 
 - Một địa chỉ chung, tìm kênh theo `app_id` + mã OA. `/webhooks/zalo/<mã kênh>` của bản cũ vẫn nhận.

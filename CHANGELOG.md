@@ -8,6 +8,7 @@ số NHỎ khi sửa lỗi).
 
 - **Kênh Zalo OA dùng được lâu dài.** PenAI tự gia hạn token (trước đây khoảng 25 giờ là bot ngừng trả lời) và báo rõ khi Zalo từ chối gửi tin thay vì im lặng.
 - **Hộp Thêm kênh → Zalo OA có sẵn các bước tóm tắt, địa chỉ webhook của chính bản PenAI để sao chép, và link tới [bài hướng dẫn](https://help.penai.vn/zalo-oa/).** Mọi OA dùng chung một địa chỉ `/webhooks/zalo`, không phải tìm mã kênh. Nút **Kết nối OA** xem trạng thái token, tin gần nhất, lỗi gửi và đổi khóa.
+- **Xác thực domain với Zalo ngay trong hộp Zalo OA**: tải tệp HTML của Zalo lên PenAI bằng một nút, không phải trỏ DNS hay vào máy chủ.
 - **Zalo OA có trong Inbox**: xem hội thoại, trả lời tay, phân công nhân viên, tắt AI theo từng khách. Người trả lời ở trang Chat của Zalo OA cũng hiện trong Inbox và AI tự tạm im.
 - **Nhận và gửi ảnh, tệp qua Zalo OA.** Trợ lý xem được ảnh và đọc được tệp khách gửi. Ảnh gửi đi tự nén về dưới 1 MB; loại tệp Zalo không nhận (Excel, tệp trên 5 MB…) gửi bằng link tải có hạn 7 ngày. Câu trả lời dài được chia thành nhiều tin, không còn bị cắt.
 - **Inbox gửi được tệp** (không chỉ ảnh) cho Zalo OA, Fanpage và Instagram.

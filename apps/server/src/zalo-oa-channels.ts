@@ -4,10 +4,14 @@
  * - GET  /v1/channels/zalo-oa/info: link webhook của bản PenAI này + link hướng dẫn (hộp thêm kênh hiển thị).
  * - POST /v1/channels/zalo-oa/connect: tạo kênh / kết nối lại — đổi Refresh Token lấy token mới ngay để biết khóa đúng.
  * - GET  /v1/channels/:id/zalo-oa: trạng thái token, webhook, lỗi gửi gần nhất.
+ * - POST /v1/channels/zalo-oa/verify-domain: nhận tệp zalo_verifier….html (Zalo đòi xác thực tên miền trước khi
+ *   cho khai webhook), phục vụ lại ở gốc tên miền: GET /zalo_verifier….html.
  * - POST /webhooks/zalo: một địa chỉ chung cho mọi OA, tìm kênh theo mã ứng dụng + mã OA rồi kiểm chữ ký.
  *
  * Tài liệu: docs/zalo-oa.md.
  */
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { decryptSecret, encryptSecret, hasRole, logger } from "@penai/shared";
@@ -31,6 +35,19 @@ function webhookUrl(): string | null {
   const base = (process.env.PENAI_PUBLIC_URL ?? "").trim().replace(/\/+$/, "");
   return base ? `${base}/webhooks/zalo` : null;
 }
+
+/**
+ * Mã trong tệp xác thực: ưu tiên thẻ meta bên trong, không có thì lấy từ tên tệp
+ * (trình duyệt có thể thêm " (1)", và Zalo hiện tên tệp thiếu tiền tố zalo_verifier).
+ */
+export function zaloVerifierCode(fileName: string, content: string): string | null {
+  const tag = /<meta\b[^>]*zalo-platform-site-verification[^>]*>/i.exec(content)?.[0] ?? "";
+  const inside = /\bcontent\s*=\s*["']([\w-]{10,100})["']/i.exec(tag)?.[1];
+  if (inside) return inside;
+  return /^(?:zalo_verifier)?([\w-]{10,100})(?:\s*\(\d+\))?\.html?$/i.exec(fileName.trim())?.[1] ?? null;
+}
+
+const VerifyBody = z.object({ fileName: z.string().min(1).max(200), content: z.string().min(1).max(20_000) });
 
 const key = (max: number) => z.string().trim().max(max).optional();
 const ConnectBody = z.object({
@@ -60,8 +77,9 @@ function toEnabledChannel(c: ChannelRow) {
   return { id: c.id, workspaceId: c.workspaceId, kind: c.kind, name: c.name, agentId: c.agentId, tokenEncrypted: c.tokenEncrypted, config: configOf(c), requirePairing: c.requirePairing };
 }
 
-export function registerZaloOaRoutes(app: FastifyInstance, deps: { db: Db }): void {
+export function registerZaloOaRoutes(app: FastifyInstance, deps: { db: Db; dataDir: string }): void {
   const { db } = deps;
+  const verifyDir = join(deps.dataDir, "zalo-verify");
 
   function admin(req: FastifyRequest, reply: FastifyReply): boolean {
     if (hasRole(req.authCtx.role, "ws_admin")) return true;
@@ -72,6 +90,30 @@ export function registerZaloOaRoutes(app: FastifyInstance, deps: { db: Db }): vo
   app.get("/v1/channels/zalo-oa/info", async (req, reply) => {
     if (!admin(req, reply)) return;
     return { webhookUrl: webhookUrl(), guideUrl: ZALO_OA_GUIDE_URL };
+  });
+
+  app.post("/v1/channels/zalo-oa/verify-domain", async (req, reply) => {
+    if (!admin(req, reply)) return;
+    const parsed = VerifyBody.safeParse(req.body);
+    const code = parsed.success ? zaloVerifierCode(parsed.data.fileName, parsed.data.content) : null;
+    if (!parsed.success || !code) return reply.code(400).send({ error: "Đây không phải tệp xác thực của Zalo. Chọn đúng tệp .html vừa tải từ trang Xác thực domain." });
+    await mkdir(verifyDir, { recursive: true });
+    await writeFile(join(verifyDir, `${code}.html`), parsed.data.content);
+    await recordAudit(db, req.authCtx, "channel.zalo_oa_verify_domain", { code });
+    const base = (process.env.PENAI_PUBLIC_URL ?? "").trim().replace(/\/+$/, "");
+    return { path: `/zalo_verifier${code}.html`, url: base ? `${base}/zalo_verifier${code}.html` : null };
+  });
+
+  // Công khai cho Zalo đọc. Nội dung do người dùng tải lên nên cách ly: không chạy script, không thuộc nguồn của Dashboard.
+  app.get("/zalo_verifier*", async (req, reply) => {
+    const code = /^([\w-]{10,100})\.html$/.exec((req.params as { "*": string })["*"])?.[1];
+    const html = code ? await readFile(join(verifyDir, `${code}.html`), "utf8").catch(() => null) : null;
+    if (html === null) return reply.code(404).type("text/plain; charset=utf-8").send("Khong tim thay");
+    return reply
+      .header("content-security-policy", "sandbox; default-src 'none'")
+      .header("x-content-type-options", "nosniff")
+      .type("text/html; charset=utf-8")
+      .send(html);
   });
 
   app.post("/v1/channels/zalo-oa/connect", async (req, reply) => {
