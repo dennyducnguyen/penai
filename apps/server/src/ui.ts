@@ -1821,7 +1821,7 @@ export const INDEX_HTML = `<!doctype html>
     }
     $("#cMetaPage", dlg).onchange = function () {
       var kind = $("#cKind", dlg).value, p = metaPages.filter(function (x) { return x.id === $("#cMetaPage", dlg).value; })[0];
-      if (!p) return;
+      if (!p || !isMetaKind(kind)) return;
       if (!$("#cName", dlg).value.trim() || $("#cName", dlg).dataset.auto === "1") {
         $("#cName", dlg).value = kind === "instagram" && p.instagram ? "@" + (p.instagram.username || p.instagram.name) : p.name;
         $("#cName", dlg).dataset.auto = "1";
@@ -1837,7 +1837,7 @@ export const INDEX_HTML = `<!doctype html>
       var r = dlg.querySelector('input[name="cMetaMode"][value="' + (metaApps.length ? "app" : "hub") + '"]'); if (r) r.checked = true;
       syncMetaMode();
     }).catch(function () { var r = dlg.querySelector('input[name="cMetaMode"][value="hub"]'); if (r) r.checked = true; syncMetaMode(); });
-    $("#cKind", dlg).onchange = function () { showHint(); if (isMetaKind($("#cKind", dlg).value) && metaMode() === "app") fillMetaPages(); }; showHint();
+    $("#cKind", dlg).onchange = function () { if (!isMetaKind(this.value) && $("#cName", dlg).dataset.auto === "1") { $("#cName", dlg).value = ""; $("#cName", dlg).dataset.auto = ""; } showHint(); if (isMetaKind($("#cKind", dlg).value) && metaMode() === "app") fillMetaPages(); }; showHint();
     $("#cCancel", dlg).onclick = function () { dlg.close(); dlg.remove(); };
     $("#cSave", dlg).onclick = function () {
       var name = $("#cName", dlg).value.trim();
