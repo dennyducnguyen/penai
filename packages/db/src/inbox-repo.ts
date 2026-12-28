@@ -689,7 +689,7 @@ export async function setUserInboxChannels(
       ? (
           (
             await tx.execute(sql`SELECT id FROM channels
-              WHERE kind IN ('zalo_personal', 'whatsapp_personal', 'facebook', 'instagram')
+              WHERE kind IN ('zalo_personal', 'whatsapp_personal', 'facebook', 'instagram', 'zalo')
               AND id IN (${sql.join(ids.map((i) => sql`${i}::uuid`), sql`, `)})`)
           ).rows as Raw[]
         ).map((r) => String(r.id))

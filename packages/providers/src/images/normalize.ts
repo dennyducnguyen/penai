@@ -48,6 +48,22 @@ export async function toModelImage(url: string): Promise<{ url: string } | { url
   }
 }
 
+/** Nén ảnh về JPEG không quá maxBytes (nền trong suốt → trắng): giảm chất lượng trước, rồi mới giảm kích thước. */
+export async function shrinkToJpeg(buf: Buffer, maxBytes: number): Promise<Buffer | null> {
+  try {
+    const { default: sharp } = await import("sharp");
+    for (const edge of [MAX_EDGE, 1600, 1200, 800]) {
+      for (const quality of [88, 75, 60]) {
+        const out = await sharp(buf).rotate().resize({ width: edge, height: edge, fit: "inside", withoutEnlargement: true }).flatten({ background: "#ffffff" }).jpeg({ quality }).toBuffer();
+        if (out.length <= maxBytes) return out;
+      }
+    }
+  } catch (err) {
+    logger.warn(`image.shrink: ${(err as Error).message.slice(0, 200)}`);
+  }
+  return null;
+}
+
 /** Đổi cả danh sách; `skipped` = định dạng của những ảnh phải bỏ ra (để nói cho model và người dùng biết). */
 export async function toModelImages(urls: string[]): Promise<{ images: string[]; skipped: string[] }> {
   const images: string[] = [];

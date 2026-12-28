@@ -77,7 +77,7 @@ import {
   type ChannelMessageLog,
   type ZaloSendSource,
 } from "@penai/channels";
-import { channelHandlers } from "./channels-runtime.js";
+import { channelHandlers, safeDocName } from "./channels-runtime.js";
 import { readPhotoAcknowledgement } from "./photo-burst.js";
 
 // ===== Cấu hình sống theo kênh =====
@@ -628,6 +628,18 @@ export async function saveOutboundImage(
   return path;
 }
 
+/** Lưu tệp nhân viên gửi từ Inbox, giữ tên gốc (khách nhìn thấy tên này). Tối đa 25 MB. */
+export async function saveOutboundFile(dataDir: string, workspaceId: string, channelId: string, file: { name: string; data: string }): Promise<string> {
+  const buf = Buffer.from(file.data.slice(file.data.startsWith("data:") ? file.data.indexOf(",") + 1 : 0), "base64");
+  if (!buf.length) throw new ImageInputError("Tệp rỗng");
+  if (buf.length > 25 * 1024 * 1024) throw new ImageInputError("Tệp vượt 25 MB");
+  const dir = resolve(join(dataDir, workspaceId, "zalo-inbox", channelId, new Date().toISOString().slice(0, 7), randomUUID()));
+  await mkdir(dir, { recursive: true });
+  const path = join(dir, safeDocName(file.name));
+  await writeFile(path, buf);
+  return path;
+}
+
 /** Media cho trình duyệt: bỏ đường dẫn tuyệt đối, thay bằng đường dẫn tương đối trong workspace. */
 function publicMessage(m: InboxMessageRow, workspaceId: string): InboxMessageRow {
   if (!m.media || typeof m.media.localPath !== "string") return m;
@@ -691,7 +703,8 @@ export function isPlatformRejected(err: unknown): boolean {
 export async function sendInbox(dataDir: string, req: InboxSendRequest): Promise<{ msgIds: string[] }> {
   const runtime = inboxRuntime(req.channelId);
   if (!runtime || !runtime.isConnected()) {
-    const err = new Error(`Kênh ${platformOf(req.channelId)} chưa kết nối — vào Channels → Kết nối QR để quét lại.`) as Error & { code?: string };
+    const how = channelHandlers.get(req.channelId)?.channel.kind === "zalo" ? "Kết nối OA để xem lỗi" : "Kết nối QR để quét lại";
+    const err = new Error(`Kênh ${platformOf(req.channelId)} chưa kết nối — vào Channels → ${how}.`) as Error & { code?: string };
     err.code = "NOT_CONNECTED";
     throw err;
   }
@@ -725,6 +738,8 @@ const SendBody = z
     text: z.string().max(10_000).optional(),
     image: z.string().max(15_000_000).optional(),
     peerKind: z.enum(["direct", "group"]).optional(),
+    /** Tệp gửi kèm (base64) — kênh có capabilities.files (Fanpage, Instagram, Zalo OA) */
+    file: z.object({ name: z.string().trim().min(1).max(200), data: z.string().min(1).max(35_000_000) }).optional(),
     /** Nhóm Zalo: tên (hoặc uid) thành viên cần gắn thẻ */
     mentions: z.array(z.string().trim().min(1).max(100)).max(20).optional(),
     /** Hội thoại bình luận: id tin (trong Inbox) của bình luận cần trả lời */
@@ -732,7 +747,7 @@ const SendBody = z
     /** true = nhắn riêng (Messenger/Direct) cho người viết bình luận replyTo */
     private: z.boolean().optional(),
   })
-  .refine((v) => (v.text && v.text.trim()) || v.image, { message: "Cần nội dung hoặc ảnh" });
+  .refine((v) => (v.text && v.text.trim()) || v.image || v.file, { message: "Cần nội dung, ảnh hoặc tệp" });
 
 const NewMessageBody = z
   .object({
@@ -942,12 +957,20 @@ export function registerInboxRoutes(app: FastifyInstance, deps: { db: Db; dataDi
           });
         text = plan.text; mentions = plan.mentions;
       }
+      let filePaths: string[] | undefined;
+      if (parsed.data.file) {
+        if (threadId.startsWith("post:") || !inboxCapabilitiesOf(inboxRuntime(channelId), kindOf(channelId)).files) {
+          return reply.code(400).send({ error: "Hội thoại này chưa gửi được tệp từ Inbox (chỉ gửi ảnh hoặc chữ)" });
+        }
+        filePaths = [await saveOutboundFile(dataDir, req.authCtx.workspaceId, channelId, parsed.data.file)];
+      }
       const out = await sendInbox(dataDir, {
         channelId,
         workspaceId: req.authCtx.workspaceId,
         threadId,
         peerKind,
         ...(text ? { text } : {}),
+        ...(filePaths ? { filePaths } : {}),
         ...(mentions?.length ? { mentions } : {}),
         ...(parsed.data.image ? { image: parsed.data.image } : {}),
         source: "web",

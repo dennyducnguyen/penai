@@ -12,7 +12,7 @@ chỗ nào chưa tốt để sửa skill / system prompt. Đầy đủ từ bả
 | **Chỗ agent trả lời chưa tốt** để cải thiện skill | `GET /v1/sessions/review` |
 | Danh sách phiên, số tin (không lấy nội dung) | `GET /v1/sessions?…` |
 
-Telegram, Zalo OA, Teams, Slack… không có Inbox: PenAI chỉ lưu các lượt agent xử lý → dùng `/v1/sessions/export?channel=telegram`.
+Telegram, Teams, Slack… không có Inbox: PenAI chỉ lưu các lượt agent xử lý → dùng `/v1/sessions/export?channel=telegram`.
 
 ## Khóa API
 

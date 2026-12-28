@@ -39,6 +39,7 @@ import {
   type OutboundButton,
   type RunHooks,
 } from "@penai/channels";
+import { shrinkToJpeg } from "@penai/providers";
 import { forgetInboxChannel, inboxHooks } from "./inbox.js";
 import { isInboxChannelKind, isMetaChannelKind, isPersonalChannelKind, pairingGateApplies } from "@penai/channels";
 import { PhotoBurst, readPhotoAcknowledgement } from "./photo-burst.js";
@@ -740,8 +741,8 @@ export function makeInboundHandler(
       msg.text.trim().length > 0 ||
       (msg.media ?? []).some((m) => m.text !== undefined || m.note);
     const savedAll = [...savedImages, ...savedDocs];
-    // Fanpage/Instagram: khách gửi ảnh sản phẩm thường là để hỏi → mặc định AI trả lời luôn.
-    const metaPhotoMode = isMetaChannelKind(channel.kind) && !hasSubstance && savedAll.length
+    // Fanpage/Instagram/Zalo OA: khách gửi ảnh sản phẩm thường là để hỏi → mặc định AI trả lời luôn.
+    const metaPhotoMode = (isMetaChannelKind(channel.kind) || channel.kind === "zalo") && !hasSubstance && savedAll.length
       ? readPhotoAcknowledgement((await getChannelById(db, ctx, channel.id).catch(() => null))?.config as Record<string, unknown> ?? channel.config, channel.kind)
       : null;
     if (!hasSubstance && savedAll.length && metaPhotoMode !== "ai") {
@@ -1074,7 +1075,9 @@ function buildChannel(
       // Inbox trực chat: lưu mọi tin đến/đi + danh bạ (inbox.ts)
       ...(isInboxChannelKind(ch.kind) ? inboxHooks(rt.db.db, ch, rt.config.dataDir) : {}),
       // Instagram chỉ nhận đính kèm bằng URL → link công khai có hạn cho file gửi đi
-      ...(isMetaChannelKind(ch.kind) ? { publishFile: channelPublishFile(rt, ch.workspaceId) } : {}),
+      // Zalo OA: link tải cho loại tệp Zalo không nhận, nén ảnh về dưới 1 MB
+      ...(isMetaChannelKind(ch.kind) || ch.kind === "zalo" ? { publishFile: channelPublishFile(rt, ch.workspaceId) } : {}),
+      ...(ch.kind === "zalo" ? { shrinkImage: shrinkToJpeg } : {}),
     });
     channelHandlers.set(ch.id, { handler, channel, workspaceId: ch.workspaceId });
     return channel;
@@ -1131,6 +1134,11 @@ export async function applyChannelChange(
   channelHandlers.delete(channelId);
   forgetInboxChannel(channelId);
   if (!row) return "Đã dừng channel.";
+  // Zalo OA: refresh token dùng một lần — bản kênh cũ có thể vừa gia hạn xong lúc dừng, nên đọc lại token mới nhất
+  if (row.kind === "zalo") {
+    const fresh = await getChannelById(live.rt.db.db, systemContext(row.workspaceId), channelId);
+    if (fresh) row = { ...row, tokenEncrypted: fresh.tokenEncrypted };
+  }
   const channel = buildChannel(live.rt, live.queue, live.manager, row);
   if (!channel) {
     return "Đã lưu nhưng channel KHÔNG khởi động được (thiếu token hoặc kind chưa hỗ trợ) — xem log server.";

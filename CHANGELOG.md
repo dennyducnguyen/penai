@@ -4,6 +4,19 @@
 (tăng số LỚN khi có thay đổi phải làm thêm bước thủ công lúc nâng cấp; số VỪA khi thêm tính năng;
 số NHỎ khi sửa lỗi).
 
+## 1.33.0 — 2026-12-28
+
+- **Kênh Zalo OA dùng được lâu dài.** PenAI tự gia hạn token (trước đây khoảng 25 giờ là bot ngừng trả lời) và báo rõ khi Zalo từ chối gửi tin thay vì im lặng.
+- **Hộp Thêm kênh → Zalo OA có sẵn các bước tóm tắt, địa chỉ webhook của chính bản PenAI để sao chép, và link tới [bài hướng dẫn](https://help.penai.vn/zalo-oa/).** Mọi OA dùng chung một địa chỉ `/webhooks/zalo`, không phải tìm mã kênh. Nút **Kết nối OA** xem trạng thái token, tin gần nhất, lỗi gửi và đổi khóa.
+- **Zalo OA có trong Inbox**: xem hội thoại, trả lời tay, phân công nhân viên, tắt AI theo từng khách. Người trả lời ở trang Chat của Zalo OA cũng hiện trong Inbox và AI tự tạm im.
+- **Nhận và gửi ảnh, tệp qua Zalo OA.** Trợ lý xem được ảnh và đọc được tệp khách gửi. Ảnh gửi đi tự nén về dưới 1 MB; loại tệp Zalo không nhận (Excel, tệp trên 5 MB…) gửi bằng link tải có hạn 7 ngày. Câu trả lời dài được chia thành nhiều tin, không còn bị cắt.
+- **Inbox gửi được tệp** (không chỉ ảnh) cho Zalo OA, Fanpage và Instagram.
+- Kiểm tra chữ ký webhook của Zalo: tin giả mạo bị bỏ.
+
+**Cần làm nếu đã có kênh Zalo OA từ bản cũ:** vào Channels → **Kết nối OA** nhập App ID, khóa bí mật, OA Secret Key, Refresh Token. Kênh ngừng nhận tin cho tới khi nhập đủ. Địa chỉ webhook cũ vẫn dùng được.
+
+Cập nhật: `sudo penai update` hoặc Dashboard → Nâng cấp. Không có migration.
+
 ## 1.32.0 — 2026-12-24
 
 - **Gửi tin qua API gắn thẻ được thành viên nhóm Zalo.** `POST /v1/inbox/:channelId/threads/:threadId/send` nhận thêm `mentions`, ví dụ `{ "text": "@Lan Anh 17h xe tới nhé", "mentions": ["Lan Anh"] }`. Người được gắn thẻ nhận thông báo như khi gõ @ trên điện thoại. Tên không có trong nhóm hoặc trùng nhiều người thì PenAI báo lại và chưa gửi tin. Chỉ dùng cho nhóm của kênh Zalo cá nhân.
