@@ -192,6 +192,8 @@ export interface ChannelDeps {
    * đính kèm bằng URL (Instagram) dùng để gửi ảnh/video. Không có = kênh báo không gửi được file.
    */
   publishFile?: (absPath: string, fileName: string, ttlSeconds: number) => Promise<string | null>;
+  /** Nén ảnh về JPG không quá maxBytes (Zalo OA giới hạn 1 MB). null = không nén được. */
+  shrinkImage?: (buf: Buffer, maxBytes: number) => Promise<Buffer | null>;
 }
 
 /** Một lượt thả/gỡ cảm xúc vào tin nhắn. icon rỗng = gỡ. */

@@ -399,7 +399,7 @@ export function registerChatHistoryRoutes(app: FastifyInstance, deps: { db: Db; 
       if (picked && "notFound" in picked) return reply.code(404).send({ error: picked.notFound });
       const channelIds = picked ? picked.ids.filter((id) => allowed.includes(id)) : allowed;
       if (!channelIds.length) {
-        throw new BadRequest("Kênh này không có Inbox (Telegram, Zalo OA, Teams…) — dùng /v1/sessions/export?channel=… để lấy các lượt chat với agent");
+        throw new BadRequest("Kênh này không có Inbox (Telegram, Teams…) — dùng /v1/sessions/export?channel=… để lấy các lượt chat với agent");
       }
       const kind = q.kind === undefined || q.kind === "" ? undefined : String(q.kind);
       if (kind && kind !== "direct" && kind !== "group") throw new BadRequest("kind phải là direct | group");

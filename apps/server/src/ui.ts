@@ -1599,7 +1599,7 @@ export const INDEX_HTML = `<!doctype html>
     discord: "Bot token từ Discord Developer Portal → Bot → Reset Token. Nhớ bật MESSAGE CONTENT INTENT.",
     slack: "Bot token (xoxb-...) từ Slack App → OAuth & Permissions.",
     whatsapp: "Access token WhatsApp Cloud API (Meta for Developers).",
-    zalo: "Access token Zalo Official Account.",
+    zalo: "",
     zalo_personal: "Zalo cá nhân qua zca-js (unofficial). Không cần token; tạo kênh xong bấm Kết nối QR. Mọi tin nhắn được lưu vào Inbox để nhân viên cùng xem/trả lời (tắt được trong Inbox → Cài đặt). AI chỉ tự trả lời trong thread được chỉ định demo (hoặc mọi tin riêng nếu tắt pairing).",
     whatsapp_personal: "WhatsApp cá nhân (kết nối không chính thức, kiểu thiết bị đã liên kết). Không cần token; tạo kênh xong bấm Kết nối QR. Điện thoại vẫn dùng WhatsApp bình thường. Mọi tin nhắn được lưu vào Inbox để nhân viên cùng xem/trả lời. AI chỉ tự trả lời trong hội thoại được chỉ định (hoặc mọi tin riêng nếu tắt pairing). Nên dùng số dành riêng — WhatsApp có thể khóa số gửi dồn cho người lạ.",
     feishu: "App credentials Feishu/Lark (app_id:app_secret).",
@@ -1657,6 +1657,79 @@ export const INDEX_HTML = `<!doctype html>
     });
   }
 
+  // ----- Zalo Official Account -----
+  function zaloOaGuideHtml(webhook, guide) {
+    return '<div style="font-size:.85rem;line-height:1.65;padding:10px 12px;border:1px solid var(--border);border-radius:10px">' +
+      '<div class="row" style="justify-content:space-between;align-items:center"><b>Cách nối Zalo OA</b><a href="' + esc(guide) + '" target="_blank" rel="noopener">📖 Hướng dẫn chi tiết từng bước</a></div>' +
+      '<ol style="margin:6px 0 8px;padding-left:20px">' +
+      '<li>Vào <a href="https://developers.zalo.me/apps" target="_blank" rel="noopener">developers.zalo.me</a>, tạo ứng dụng, bật <b>Đang hoạt động</b> và liên kết với OA. Gói OA phải có OpenAPI.</li>' +
+      '<li>Ở mục <b>Webhook</b> của ứng dụng, dán địa chỉ bên dưới và chép <b>OA Secret Key</b>.</li>' +
+      '<li>Bật các sự kiện <b>người dùng gửi tin nhắn</b> và <b>OA gửi tin nhắn</b>; tắt <b>Lọc cú pháp</b>.</li>' +
+      '<li>Vào <b>Công cụ → API Explorer</b>, chọn <b>OA Access Token</b>, bấm Cho phép rồi chép <b>Refresh Token</b>.</li></ol>' +
+      '<label style="margin:0">Địa chỉ webhook của bản PenAI này</label><div class="row" style="gap:6px"><input readonly data-zurl value="' + esc(webhook) + '" style="flex:1;font-family:monospace;font-size:.8rem"><button type="button" class="ghost sm" data-zcopy>Sao chép</button></div></div>';
+  }
+  function zaloOaFieldsHtml(keep) {
+    var ph = keep ? "để trống = giữ nguyên" : "", star = keep ? "" : " *";
+    return '<div class="row" style="gap:8px;margin-top:10px"><div style="flex:1"><label>App ID' + star + '</label><input data-z="appId" inputmode="numeric" autocomplete="off" placeholder="' + (ph || "dãy số của ứng dụng") + '" style="width:100%"></div>' +
+      '<div style="flex:1"><label>Khóa bí mật của ứng dụng' + star + '</label><input data-z="secretKey" type="password" autocomplete="new-password" placeholder="' + ph + '" style="width:100%"></div></div>' +
+      '<label style="margin-top:8px">OA Secret Key' + star + ' <span class="muted">(ở mục Webhook — để chặn tin giả)</span></label><input data-z="oaSecretKey" type="password" autocomplete="new-password" placeholder="' + ph + '" style="width:100%">' +
+      '<label style="margin-top:8px">Refresh Token' + star + ' <span class="muted">(ở API Explorer — dùng một lần, PenAI tự gia hạn về sau)</span></label><input data-z="refreshToken" type="password" autocomplete="new-password" placeholder="' + ph + '" style="width:100%">';
+  }
+  function zaloOaValues(root) {
+    var out = {};
+    Array.prototype.forEach.call(root.querySelectorAll("[data-z]"), function (i) { var v = i.value.trim(); if (v) out[i.getAttribute("data-z")] = v; });
+    return out;
+  }
+  // Điền phần hướng dẫn kèm link webhook của chính máy chủ này
+  function fillZaloOaGuide(box) {
+    function show(url, guide) {
+      box.innerHTML = zaloOaGuideHtml(url, guide);
+      box.querySelector("[data-zurl]").onclick = function () { this.select(); };
+      box.querySelector("[data-zcopy]").onclick = function () {
+        var i = box.querySelector("[data-zurl]"); i.select();
+        if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(i.value).then(function () { toast("Đã sao chép địa chỉ webhook"); }, function () { toast("Bấm Ctrl+C để chép", true); });
+        else toast("Bấm Ctrl+C để chép", true);
+      };
+    }
+    var own = location.origin + "/webhooks/zalo", help = "https://help.penai.vn/zalo-oa/";
+    show(own, help);
+    api("/v1/channels/zalo-oa/info").then(function (j) { if (box.isConnected && (j.webhookUrl || own) !== own) show(j.webhookUrl, j.guideUrl || help); }).catch(function () {});
+  }
+  function openZaloOa(ch, onDone) {
+    var dlg = el("dialog", { style: "width:640px;max-width:95vw;padding:18px" });
+    dlg.innerHTML = '<h3 style="margin:0 0 8px">Kết nối Zalo OA — ' + esc(ch.name) + '</h3><div id="zoBody" class="muted">Đang tải...</div>' +
+      '<div id="zoGuide" style="margin-top:12px"></div>' +
+      '<div style="margin-top:12px"><b>Đổi khóa / kết nối lại</b> <span class="muted" style="font-size:.8rem">— chỉ điền ô cần đổi</span></div>' + zaloOaFieldsHtml(true) +
+      '<div class="dialog-actions"><button class="ghost" id="zoClose">Đóng</button><button class="ghost" id="zoReload">Tải lại trạng thái</button><button id="zoSave">Lưu khóa</button></div><div id="zoMsg" style="margin-top:6px"></div>';
+    document.body.appendChild(dlg); dlg.showModal();
+    fillZaloOaGuide($("#zoGuide", dlg));
+    $("#zoClose", dlg).onclick = function () { dlg.close(); dlg.remove(); if (onDone) onDone(); };
+    function when(v) { return v ? esc(new Date(v).toLocaleString("vi-VN")) : ""; }
+    function load() {
+      api("/v1/channels/" + ch.id + "/zalo-oa").then(function (j) {
+        var st = j.status, oa = j.oa || {};
+        var bad = function (t) { return ' <span class="err">' + esc(t) + "</span>"; };
+        $("#zoBody", dlg).className = "";
+        $("#zoBody", dlg).innerHTML = '<div style="line-height:1.8"><b>' + esc(oa.name || "Chưa đọc được tên OA") + "</b>" + (oa.id ? ' <span class="muted">· OA ' + esc(oa.id) + (oa.packageName ? " · gói " + esc(oa.packageName) : "") + "</span>" : "") + "<br>" +
+          "Trạng thái: " + (!st ? '<span class="pill">kênh đang tạm dừng</span>' : (st.connected ? '<span class="pill ok">đang hoạt động</span>' : '<span class="pill err">chưa sẵn sàng</span>') + (st.authError ? bad(st.authError) : "")) + "<br>" +
+          (st ? "Token: " + (st.tokenExpiresAt ? '<span class="muted">hạn tới ' + when(st.tokenExpiresAt) + ", PenAI tự gia hạn</span>" : '<span class="muted">chưa rõ hạn</span>') + (st.refreshError && st.refreshError !== st.authError ? bad("Lần gia hạn gần nhất lỗi: " + st.refreshError) : "") + "<br>" +
+          "Tin gần nhất từ Zalo: " + (st.lastWebhookAt ? '<span class="pill ok">' + when(st.lastWebhookAt) + "</span>" : '<span class="muted">chưa có (từ lúc máy chủ khởi động) — khai webhook rồi nhắn thử vào OA</span>') + (st.webhookError ? bad(st.webhookError) : "") +
+          (st.lastSendError ? "<br>Lỗi gửi gần nhất:" + bad(st.lastSendError) : "") : "") + "</div>";
+      }).catch(function (e) { $("#zoBody", dlg).innerHTML = '<span class="err">' + esc(e.message) + "</span>"; });
+    }
+    $("#zoReload", dlg).onclick = load;
+    $("#zoSave", dlg).onclick = function () {
+      var body = zaloOaValues(dlg), btn = this;
+      if (!Object.keys(body).length) { $("#zoMsg", dlg).innerHTML = '<span class="err">Điền ít nhất một ô cần đổi</span>'; return; }
+      body.channelId = ch.id; btn.disabled = true; $("#zoMsg", dlg).textContent = "Đang kiểm tra với Zalo...";
+      api("/v1/channels/zalo-oa/connect", { method: "POST", body: body }).then(function (r) {
+        Array.prototype.forEach.call(dlg.querySelectorAll("[data-z]"), function (i) { i.value = ""; });
+        $("#zoMsg", dlg).innerHTML = '<span class="ok">Đã lưu</span>' + (r.warnings && r.warnings.length ? ' · <span class="err">' + esc(r.warnings.join(" ")) + "</span>" : ""); load();
+      }).catch(function (e) { $("#zoMsg", dlg).innerHTML = '<span class="err">' + esc(e.message) + "</span>"; }).then(function () { btn.disabled = false; });
+    };
+    load();
+  }
+
   function openChannelDialog(existing, kinds, onDone) {
     var isEdit = !!existing;
     var dlg = el("dialog", { style: "width:620px;max-width:95vw;padding:20px" });
@@ -1681,6 +1754,7 @@ export const INDEX_HTML = `<!doctype html>
       '<div id="cHubWrap" style="margin-top:8px"><div class="row" style="gap:8px;align-items:center"><button type="button" id="cMetaPop">🔗 Kết nối nhanh với HoiAI</button><span class="muted" style="font-size:.78rem">Mở cửa sổ hub → chọn Trang → Cấp quyền cho PenAI</span></div>' +
       '<label style="margin-top:8px">Hoặc dán mã kết nối <span class="muted">(hfb_… cho Fanpage, hig_… cho Instagram)</span></label><textarea id="cMetaCode" rows="2" style="width:100%;font-family:monospace;font-size:.75rem" placeholder="hfb_eyJ2Ijox..."></textarea>' +
       '<div id="cMetaInfo" class="muted" style="font-size:.8rem;margin-top:4px"></div></div></div>' +
+      '<div id="cZaloWrap" style="display:none;margin-top:10px"><div id="cZaloGuide"></div>' + (isEdit ? "" : zaloOaFieldsHtml(false)) + "</div>" +
       '<div class="muted" id="cHint" style="font-size:.78rem;margin-top:4px"></div>' +
       '<div class="row" style="margin-top:10px"><label style="display:flex;align-items:center;gap:6px"><input type="checkbox" id="cAgentReply"' + (isEdit && (existing.config || {}).agent_reply === false ? "" : " checked") + "> Agent tự trả lời</label>" +
       '<span class="muted" style="font-size:.78rem">Bỏ tick: kênh vẫn kết nối và lưu tin (Inbox), AI không trả lời; lịch hẹn vẫn gửi</span></div>' +
@@ -1694,13 +1768,16 @@ export const INDEX_HTML = `<!doctype html>
     function showHint() {
       var kind = $("#cKind", dlg).value;
       $("#cHint", dlg).innerHTML = CHANNEL_HINTS[kind] || "";
-      $("#cTokenWrap", dlg).style.display = isPersonalKind(kind) || isMetaKind(kind) ? "none" : "block";
+      $("#cTokenWrap", dlg).style.display = isPersonalKind(kind) || isMetaKind(kind) || kind === "zalo" ? "none" : "block";
+      $("#cZaloWrap", dlg).style.display = kind === "zalo" && !isEdit ? "block" : "none";
+      if (kind === "zalo" && !isEdit && !$("#cZaloGuide", dlg).firstChild) fillZaloOaGuide($("#cZaloGuide", dlg));
+      if (kind === "zalo" && isEdit) $("#cHint", dlg).textContent = "Đổi khóa, xem trạng thái và địa chỉ webhook: đóng hộp này rồi bấm Kết nối OA.";
       $("#cTeamsWrap", dlg).style.display = kind === "msteams" ? "block" : "none";
       $("#cMetaWrap", dlg).style.display = isMetaKind(kind) && !isEdit ? "block" : "none";
       $("#cPair", dlg).disabled = false;
       // Fanpage: khách lạ nhắn tới là chuyện thường → mặc định không bắt duyệt pairing
-      if (!isEdit && isMetaKind(kind) && !pairTouched) $("#cPair", dlg).checked = false;
-      if (!isEdit && !isMetaKind(kind) && !pairTouched) $("#cPair", dlg).checked = true;
+      if (!isEdit && (isMetaKind(kind) || kind === "zalo") && !pairTouched) $("#cPair", dlg).checked = false;
+      if (!isEdit && !isMetaKind(kind) && kind !== "zalo" && !pairTouched) $("#cPair", dlg).checked = true;
     }
     var pairTouched = false;
     $("#cPair", dlg).addEventListener("change", function () { pairTouched = true; });
@@ -1771,14 +1848,27 @@ export const INDEX_HTML = `<!doctype html>
       var viaApp = isMetaKind(kind) && !isEdit && metaMode() === "app";
       var metaCode = isMetaKind(kind) && !isEdit && !viaApp ? $("#cMetaCode", dlg).value.trim() : "";
       var metaPage = viaApp ? $("#cMetaPage", dlg).value : "";
-      if (!name && !(isMetaKind(kind) && !isEdit)) errs.push("nhập Tên kênh");
+      var zNew = kind === "zalo" && !isEdit, zKeys = zNew ? zaloOaValues(dlg) : {};
+      if (zNew) [["appId", "App ID"], ["secretKey", "Khóa bí mật"], ["oaSecretKey", "OA Secret Key"], ["refreshToken", "Refresh Token"]].forEach(function (f) { if (!zKeys[f[0]]) errs.push("nhập " + f[1]); });
+      if (!name && !((isMetaKind(kind) || kind === "zalo") && !isEdit)) errs.push("nhập Tên kênh");
       if (!agentKey) errs.push("chọn Agent (chưa có thì tạo ở trang Agents trước)");
       if (viaApp && !metaPage) errs.push("chọn App và Trang (app phải đăng nhập Facebook ở mục Meta Apps)");
       if (isMetaKind(kind) && !isEdit && !viaApp && !metaCode) errs.push("bấm Kết nối nhanh hoặc dán mã kết nối");
-      if (!isEdit && !token && !isPersonalKind(kind) && !isMetaKind(kind)) errs.push("nhập Token");
+      if (!isEdit && !token && !isPersonalKind(kind) && !isMetaKind(kind) && kind !== "zalo") errs.push("nhập Token");
       if (kind === "msteams" && !$("#cAppId", dlg).value.trim()) errs.push("nhập Microsoft App ID");
       if (errs.length) { $("#cMsg", dlg).innerHTML = '<span class="err">' + esc(errs.join(" · ")) + "</span>"; return; }
       $("#cMsg", dlg).textContent = "Đang lưu...";
+      if (zNew) {
+        $("#cMsg", dlg).textContent = "Đang kiểm tra với Zalo..."; $("#cSave", dlg).disabled = true;
+        api("/v1/channels/zalo-oa/connect", { method: "POST", body: Object.assign(zKeys, { agentKey: agentKey, name: name, requirePairing: $("#cPair", dlg).checked, agentReply: $("#cAgentReply", dlg).checked }) })
+          .then(function (r) {
+            toast((r.created ? "Đã tạo kênh " : "Đã cập nhật kênh ") + r.channel.name);
+            (r.warnings || []).forEach(function (w) { toast(w, true); });
+            dlg.close(); dlg.remove(); onDone(); openZaloOa(r.channel, onDone);
+          })
+          .catch(function (e) { $("#cSave", dlg).disabled = false; $("#cMsg", dlg).innerHTML = '<span class="err">' + esc(e.message) + "</span>"; });
+        return;
+      }
       if (viaApp) {
         api("/v1/meta-apps/" + $("#cMetaApp", dlg).value + "/connect", { method: "POST", body: { pageId: metaPage, platform: kind, agentKey: agentKey, name: name, requirePairing: $("#cPair", dlg).checked, agentReply: $("#cAgentReply", dlg).checked } })
           .then(function (r) {
@@ -2162,6 +2252,9 @@ export const INDEX_HTML = `<!doctype html>
           } else if (isMetaKind(r.kind)) {
             connect = el("button", { "class": "ghost sm" }, "Kết nối Trang");
             connect.onclick = function () { openMetaChannel(r, load); };
+          } else if (r.kind === "zalo") {
+            connect = el("button", { "class": "ghost sm" }, "Kết nối OA");
+            connect.onclick = function () { openZaloOa(r, load); };
           }
           var tog = el("button", { "class": "ghost sm" }, r.enabled ? "Tạm dừng" : "Bật");
           tog.onclick = function () {
@@ -2960,7 +3053,7 @@ export const INDEX_HTML = `<!doctype html>
       var MCP_INT_SCOPES = [["channels:read", "Xem danh sách kênh"], ["channels:messages", "Đọc hội thoại + tin nhắn"], ["channels:send", "Gửi tin nhắn, trả lời"], ["pages:publish", "Đăng / xóa bài trên Fanpage, Instagram"], ["pages:comments", "Trả lời, ẩn bình luận, nhắn riêng người bình luận"], ["pages:insights", "Xem số liệu Trang"], ["history:agents", "Đọc lịch sử người dùng chat với MỌI agent — chỉ bật cho agent phân tích nội bộ, đừng gán cho agent trả lời khách"]];
       $("#mIntScopes").innerHTML = MCP_INT_SCOPES.map(function (x) { return '<label style="display:flex;gap:6px;align-items:center;font-size:.85rem;opacity:1"><input type="checkbox" value="' + x[0] + '"' + (x[0] === "history:agents" ? "" : " checked") + ' style="width:auto"> <code>' + x[0] + "</code> " + esc(x[1]) + "</label>"; }).join("");
       api("/v1/channels").then(function (j) {
-        var list = (j.channels || []).filter(function (c) { return isPersonalKind(c.kind) || isMetaKind(c.kind); });
+        var list = (j.channels || []).filter(function (c) { return isPersonalKind(c.kind) || isMetaKind(c.kind) || c.kind === "zalo"; });
         $("#mIntCh").innerHTML = list.length ? list.map(function (c) { return '<label style="display:flex;gap:6px;align-items:center;font-size:.85rem;opacity:1"><input type="checkbox" value="' + esc(c.id) + '" style="width:auto"> ' + esc(c.name) + ' <span class="muted">' + esc(channelKindLabel(c.kind)) + "</span></label>"; }).join("") : "Chưa có kênh có Inbox.";
       }).catch(function () { $("#mIntCh").textContent = ""; });
       function syncFields() {
@@ -3771,7 +3864,7 @@ export const INDEX_HTML = `<!doctype html>
       if (!(DATA.zaloChannels || []).length) zbox.innerHTML = '<span class="muted">Chưa có kênh Zalo cá nhân / WhatsApp cá nhân nào.</span>';
       (DATA.zaloChannels || []).forEach(function (z) {
         var lb = el("label"); var cb = el("input", { type: "checkbox", value: z.id }); if (isEdit && (u.zaloChannelIds || []).indexOf(z.id) >= 0) cb.checked = true;
-        lb.appendChild(cb); lb.appendChild(document.createTextNode(z.name + (z.kind === "whatsapp_personal" ? " (WhatsApp)" : z.kind === "facebook" ? " (Facebook)" : z.kind === "instagram" ? " (Instagram)" : "")));
+        lb.appendChild(cb); lb.appendChild(document.createTextNode(z.name + (z.kind === "whatsapp_personal" ? " (WhatsApp)" : z.kind === "facebook" ? " (Facebook)" : z.kind === "instagram" ? " (Instagram)" : z.kind === "zalo" ? " (Zalo OA)" : "")));
         var sc = el("select", { "class": "uScope", "data-ch": z.id, style: "width:auto;padding:2px 4px;margin-left:8px;font-size:.8rem" });
         sc.innerHTML = '<option value="all">Tất cả hội thoại</option><option value="assigned">Chỉ hội thoại được giao</option>';
         sc.value = isEdit && (u.inboxAssignedChannelIds || []).indexOf(z.id) >= 0 ? "assigned" : "all";
@@ -4784,7 +4877,7 @@ ${LIBRARY_EDITOR_UI}
   }
   function ibxNl(s) { return esc(s).split(String.fromCharCode(10)).join("<br>"); }
   function ibxInitial(name) { var n = String(name || "?").trim(); return esc((n.split(" ").pop() || "?").charAt(0).toUpperCase() || "?"); }
-  var IBX_PLATFORM_ICON = { zalo_personal: "🟦 Zalo", whatsapp_personal: "🟩 WhatsApp", facebook: "🔵 Facebook", instagram: "🟣 Instagram" };
+  var IBX_PLATFORM_ICON = { zalo_personal: "🟦 Zalo", whatsapp_personal: "🟩 WhatsApp", facebook: "🔵 Facebook", instagram: "🟣 Instagram", zalo: "🔷 Zalo OA" };
   var IBX_SRC = { agent: "🤖 AI", web: "👤 Nhân viên", app: "📱 Điện thoại", mcp: "🔌 Ứng dụng AI", api: "🔌 API" };
   var IBX_RX = [["heart", "/-heart", "❤️"], ["like", "/-strong", "👍"], ["haha", ":>", "😆"], ["wow", ":o", "😮"], ["cry", ":-((", "😢"], ["angry", ":-h", "😡"]];
   function ibxRxEmoji(icon) { for (var i = 0; i < IBX_RX.length; i++) if (IBX_RX[i][1] === icon) return IBX_RX[i][2]; return icon && icon.charCodeAt(0) > 127 ? icon : "💬"; }
@@ -4803,7 +4896,7 @@ ${LIBRARY_EDITOR_UI}
     var wrap = el("div", { "class": "ibx" });
     wrap.innerHTML = '<div class="ibx-list"><div class="row" style="padding:8px"><input id="ibxQ" placeholder="Tìm tên, uid, SĐT…"><select id="ibxKind" style="flex:0 0 auto;min-width:0"><option value="">Tất cả</option><option value="direct">Cá nhân</option><option value="group">Nhóm</option><option value="unread">Chưa đọc</option><option value="unassigned" hidden>Chưa phân công</option><option value="mine" hidden>Giao cho tôi</option></select></div><div id="ibxBulkBar" class="row" style="display:none;padding:0 8px 8px;gap:6px"></div><div id="ibxThreads" class="ibx-threads"></div></div>' +
       '<div class="ibx-chat"><div id="ibxHead" class="ibx-head muted">Chọn một hội thoại bên trái.</div><div id="ibxMsgs" class="ibx-msgs"></div>' +
-      '<div class="ibx-compose" id="ibxCompose" style="display:none"><div id="ibxImg"></div><div class="ibx-box"><button class="ib" type="button" id="ibxAttach" title="Gửi ảnh">🖼️</button><input type="file" id="ibxFile" accept="image/png,image/jpeg,image/gif,image/webp" hidden><textarea id="ibxText" rows="1" enterkeyhint="send" placeholder="Nhập tin nhắn…"></textarea><button class="snd" id="ibxSend" title="Gửi" aria-label="Gửi">➤</button></div></div></div>';
+      '<div class="ibx-compose" id="ibxCompose" style="display:none"><div id="ibxImg"></div><div class="ibx-box"><button class="ib" type="button" id="ibxAttach" title="Gửi ảnh / tệp">🖼️</button><input type="file" id="ibxFile" accept="image/png,image/jpeg,image/gif,image/webp" hidden><textarea id="ibxText" rows="1" enterkeyhint="send" placeholder="Nhập tin nhắn…"></textarea><button class="snd" id="ibxSend" title="Gửi" aria-label="Gửi">➤</button></div></div></div>';
     $("#ibxText", wrap).placeholder = touch ? "Nhập tin nhắn…" : "Nhập tin nhắn… (Enter gửi, Shift+Enter xuống dòng, dán ảnh trực tiếp)";
     m.appendChild(wrap);
 
@@ -4825,7 +4918,7 @@ ${LIBRARY_EDITOR_UI}
     function renderStatus() {
       var c = chInfo(), st = $("#ibxSt");
       if (!c) { st.innerHTML = ""; return; }
-      st.innerHTML = (c.connected ? '<span class="pill ok">đã kết nối</span> ' + esc(c.account ? c.account.name : "") : '<span class="pill err">chưa kết nối</span> <span class="muted">— quản trị vào Channels → ' + (isMetaKind(c.kind) ? "Kết nối Trang" : "Kết nối QR") + "</span>") +
+      st.innerHTML = (c.connected ? '<span class="pill ok">đã kết nối</span> ' + esc(c.account ? c.account.name : "") : '<span class="pill err">chưa kết nối</span> <span class="muted">— quản trị vào Channels → ' + (isMetaKind(c.kind) ? "Kết nối Trang" : c.kind === "zalo" ? "Kết nối OA" : "Kết nối QR") + "</span>") +
         (c.inbox ? "" : ' · <span class="err">đang TẮT lưu nội dung</span>') +
         (c.mcpReadMessages ? ' · <span class="pill" title="Ứng dụng AI bên ngoài (MCP) được đọc hội thoại của kênh này">🔓 AI ngoài đọc được tin</span>' : "") +
         (c.agentReply === false ? ' · <span class="pill" title="Channels → Sửa → Agent tự trả lời">🤖 AI đang tắt</span>' : "") +
@@ -4840,7 +4933,7 @@ ${LIBRARY_EDITOR_UI}
       var kSel = $("#ibxKind"), gOpt = kSel.querySelector('option[value="group"]'), dOpt = kSel.querySelector('option[value="direct"]');
       if (gOpt) { gOpt.hidden = cp.groups === false && !cp.comments; gOpt.textContent = cp.comments ? "Bình luận" : "Nhóm"; }
       if (dOpt) { dOpt.hidden = cp.groups === false && !cp.comments; dOpt.textContent = cp.comments ? "Tin nhắn" : "Cá nhân"; }
-      $("#ibxQ").placeholder = isMetaKind(c.kind) ? "Tìm tên khách…" : "Tìm tên, uid, SĐT…";
+      $("#ibxQ").placeholder = isMetaKind(c.kind) || c.kind === "zalo" ? "Tìm tên khách…" : "Tìm tên, uid, SĐT…";
       var uOpt = kSel.querySelector('option[value="unassigned"]'), mOpt = kSel.querySelector('option[value="mine"]');
       if (uOpt) uOpt.hidden = !S.canManage;
       if (mOpt) mOpt.hidden = S.canManage || chScope() !== "all";
@@ -5034,7 +5127,7 @@ ${LIBRARY_EDITOR_UI}
     function openThread(t) {
       if (mobile() && !wrap.classList.contains("open")) { try { history.pushState({ ibx: 1 }, "", location.hash); } catch (e) {} }
       wrap.classList.add("open");
-      S.cur = t; S.img = null; S.reply = null; renderImg();
+      S.cur = t; S.img = null; S.file = null; S.reply = null; renderImg();
       Array.prototype.forEach.call(document.querySelectorAll(".ibx-item"), function (n) { n.classList.remove("active"); });
       renderThreads(); renderHead();
       $("#ibxCompose").style.display = "";
@@ -5069,17 +5162,28 @@ ${LIBRARY_EDITOR_UI}
         $("#ibxReplyX").onclick = function () { S.reply = null; renderImg(); };
         return;
       }
+      if (S.file) {
+        b.innerHTML = '<div class="row" style="margin-bottom:6px"><span class="pill">📎 ' + esc(S.file.name) + '</span><button class="ghost sm" id="ibxFileX">Bỏ tệp</button></div>';
+        $("#ibxFileX").onclick = function () { S.file = null; renderImg(); };
+        return;
+      }
       if (!S.img) { b.innerHTML = ""; return; }
       b.innerHTML = '<div class="row" style="margin-bottom:6px"><img src="' + S.img + '" style="max-height:90px;border-radius:8px"><button class="ghost sm" id="ibxImgX">Bỏ ảnh</button></div>';
       $("#ibxImgX").onclick = function () { S.img = null; renderImg(); };
     }
     function takeFile(f) {
       if (!f) return;
+      if (!/^image[/](png|jpeg|gif|webp)$/.test(f.type) && caps().files && !isPostThread()) {
+        if (f.size > 25 * 1024 * 1024) { toast("Tệp vượt 25 MB", true); return; }
+        var fr = new FileReader(), forThread = S.cur;
+        fr.onload = function () { if (S.cur !== forThread && (!S.cur || !forThread || S.cur.threadId !== forThread.threadId)) return; S.img = null; S.file = { name: f.name, data: String(fr.result) }; renderImg(); };
+        fr.readAsDataURL(f); return;
+      }
       if (!/^image[/](png|jpeg|gif|webp)$/.test(f.type)) { toast("Chỉ gửi ảnh PNG/JPEG/GIF/WEBP", true); return; }
       if (f.size > 10 * 1024 * 1024) { toast("Ảnh vượt 10 MB", true); return; }
-      var r = new FileReader(); r.onload = function () { S.img = r.result; renderImg(); }; r.readAsDataURL(f);
+      var r = new FileReader(); r.onload = function () { S.file = null; S.img = r.result; renderImg(); }; r.readAsDataURL(f);
     }
-    $("#ibxAttach").onclick = function () { $("#ibxFile").click(); };
+    $("#ibxAttach").onclick = function () { var i = $("#ibxFile"); if (caps().files && !isPostThread()) i.removeAttribute("accept"); else i.setAttribute("accept", "image/png,image/jpeg,image/gif,image/webp"); i.click(); };
     $("#ibxFile").onchange = function () { takeFile(this.files[0]); this.value = ""; };
     $("#ibxText").addEventListener("paste", function (e) {
       var items = (e.clipboardData && e.clipboardData.items) || [];
@@ -5103,15 +5207,16 @@ ${LIBRARY_EDITOR_UI}
       var text = $("#ibxText").value, body = {};
       if (text.trim()) body.text = text;
       if (S.img) body.image = S.img;
-      if (!body.text && !body.image) return;
+      if (S.file && !body.image) body.file = S.file;
+      if (!body.text && !body.image && !body.file) return;
       if (isPostThread()) {
-        if (body.image) { toast("Bình luận chỉ gửi được chữ", true); return; }
+        if (body.image || body.file) { toast("Bình luận chỉ gửi được chữ", true); return; }
         if (S.reply) { body.replyTo = S.reply.id; if (S.reply.priv) body.private = true; }
       }
       var btn = $("#ibxSend"); btn.disabled = true;
       var tid = S.cur.threadId;
       api("/v1/inbox/" + S.ch + "/threads/" + encodeURIComponent(tid) + "/send", { method: "POST", body: body }).then(function () {
-        $("#ibxText").value = ""; grow(); S.img = null; S.reply = null; renderImg();
+        $("#ibxText").value = ""; grow(); S.img = null; S.file = null; S.reply = null; renderImg();
         // Tin mới tự về qua realtime; phòng khi mất kết nối realtime thì tải lại sau 2 giây
         setTimeout(function () { if (S.cur && S.cur.threadId === tid) api("/v1/inbox/" + S.ch + "/threads/" + encodeURIComponent(tid) + "/messages?limit=50").then(function (j) { if (S.cur && S.cur.threadId === tid && (j.messages || []).length !== S.msgs.length) { S.msgs = j.messages; renderMsgs(false); } }).catch(function () {}); }, 2000);
       }).catch(function (e) { toast(e.message, true); }).then(function () { btn.disabled = false; try { $("#ibxText").focus({ preventScroll: true }); } catch (e2) {} });
@@ -5179,7 +5284,7 @@ ${LIBRARY_EDITOR_UI}
         '<label>AI tạm im bao nhiêu phút sau khi nhân viên trả lời (0 = không tạm dừng)</label><input id="isPause" type="number" min="0" max="1440" style="width:120px">' +
         '<label style="display:flex;gap:8px;align-items:center;opacity:1;font-size:.9rem;margin-top:14px"><input type="checkbox" id="isAuto" style="width:auto"> Tự chia khách mới cho nhân viên (xoay vòng)</label>' +
         '<div class="muted" style="margin:4px 0 0">Mặc định TẮT — quản trị / vận hành tự giao bằng nút 👥 Phân công. Bật thì khách nhắn riêng mà chưa ai phụ trách được chia lần lượt cho các nhân viên đang ở chế độ “Chỉ hội thoại được giao” của kênh này (đặt ở Người dùng → Sửa). Nhóm và bình luận bài viết vẫn giao tay.</div>' +
-        (c.kind === "zalo_personal" || isMetaKind(c.kind) ? '<label style="margin-top:14px">Khi khách chỉ gửi ảnh</label><select id="isPhotoAck">' + (isMetaKind(c.kind) ? '<option value="ai">AI xem ảnh và trả lời luôn</option>' : "") + '<option value="short">Xác nhận ngắn ở ảnh đầu</option><option value="off">Im lặng, chỉ lưu ảnh</option></select><div class="muted">Ảnh gửi tiếp trong vòng 30 giây không được xác nhận lặp. Có yêu cầu kèm ảnh thì AI xử lý bình thường.</div>' : '') +
+        (c.kind === "zalo_personal" || caps().photoAi ? '<label style="margin-top:14px">Khi khách chỉ gửi ảnh</label><select id="isPhotoAck">' + (caps().photoAi ? '<option value="ai">AI xem ảnh và trả lời luôn</option>' : "") + '<option value="short">Xác nhận ngắn ở ảnh đầu</option><option value="off">Im lặng, chỉ lưu ảnh</option></select><div class="muted">Ảnh gửi tiếp trong vòng 30 giây không được xác nhận lặp. Có yêu cầu kèm ảnh thì AI xử lý bình thường.</div>' : '') +
         (caps().reactions !== false ? '<label style="margin-top:14px">Tự thả cảm xúc khi khách nhắn (cá nhân + nhóm)</label><select id="isAutoRx" style="width:200px"><option value="off">Tắt</option><option value="heart">❤️ Thả tim</option><option value="like">👍 Thích</option></select>' +
         '<div class="muted" style="margin:4px 0 0">Thả vào tin cuối mỗi đợt khách nhắn, sau 1–4 giây. Nhóm đông người nhắn nhiều thì tài khoản thả rất nhiều — nền tảng có thể giới hạn tài khoản.</div>' : "") +
         (caps().mcp !== false ? '<label style="display:flex;gap:8px;align-items:center;opacity:1;font-size:.9rem;margin-top:14px"><input type="checkbox" id="isMcpRead" style="width:auto"> Cho ứng dụng AI bên ngoài (MCP) đọc hội thoại và nội dung tin nhắn</label>' +
@@ -5189,12 +5294,13 @@ ${LIBRARY_EDITOR_UI}
           '<label style="display:flex;gap:8px;align-items:center;opacity:1;font-size:.9rem"><input type="checkbox" id="isCmtPriv" style="width:auto"> AI nhắn riêng (Messenger / Direct) cho người bình luận</label>' +
           '<div class="muted" style="margin:4px 0 0">Bình luận do Trang viết trên Meta Business Suite cũng hiện trong Inbox và làm AI tạm im ở bài đó.</div>' : "") +
         (isMetaKind(c.kind) ? '<div class="muted" style="margin-top:12px">Người trả lời trên Meta Business Suite / ứng dụng Trang cũng tính là nhân viên trả lời → AI tạm im theo số phút ở trên. Meta chỉ cho Trang nhắn trong 24 giờ kể từ tin cuối của khách.</div>' : "") +
+        (c.kind === "zalo" ? '<div class="muted" style="margin-top:12px">Người trả lời ở trang Chat của Zalo OA cũng tính là nhân viên trả lời → AI tạm im theo số phút ở trên. Zalo chỉ cho OA nhắn trong 7 ngày kể từ tương tác cuối của khách.</div>' : "") +
         '<div class="dialog-actions"><button class="ghost" id="isX">Hủy</button><button id="isOk">Lưu</button></div>';
       document.body.appendChild(dlg);
       $("#isOn", dlg).checked = !!c.inbox; $("#isPause", dlg).value = c.pauseMinutes; $("#isAuto", dlg).checked = !!c.autoAssign;
       if ($("#isMcpRead", dlg)) $("#isMcpRead", dlg).checked = !!c.mcpReadMessages;
       if ($("#isAutoRx", dlg)) $("#isAutoRx", dlg).value = c.autoReaction || "off";
-      if ($("#isPhotoAck", dlg)) $("#isPhotoAck", dlg).value = c.photoAck || (isMetaKind(c.kind) ? "ai" : "short");
+      if ($("#isPhotoAck", dlg)) $("#isPhotoAck", dlg).value = c.photoAck || (caps().photoAi ? "ai" : "short");
       if ($("#isCmt", dlg)) { $("#isCmt", dlg).checked = c.comments !== false; $("#isCmtPub", dlg).checked = c.commentAiPublic !== false; $("#isCmtPriv", dlg).checked = c.commentAiPrivate !== false; }
       $("#isX", dlg).onclick = function () { dlg.close(); dlg.remove(); };
       $("#isOk", dlg).onclick = function () {
@@ -5241,7 +5347,7 @@ ${LIBRARY_EDITOR_UI}
       S.channels = j.channels || []; S.canManage = !!j.canManage; state.inboxChannels = S.channels;
       var sel = $("#ibxCh");
       if (!S.channels.length) {
-        wrap.innerHTML = '<div class="card">' + (isMember() ? "Bạn chưa được gán trực kênh nào — nhờ quản trị vào Người dùng → Sửa → tick kênh." : 'Chưa có kênh có Inbox. Vào <a href="#/channels">Channels</a> → ＋ Thêm kênh → chọn <b>Facebook Fanpage</b> / <b>Instagram</b> (Kết nối nhanh với HoiAI) hoặc <b>zalo_personal</b> / <b>whatsapp_personal</b> (Kết nối QR).') + "</div>";
+        wrap.innerHTML = '<div class="card">' + (isMember() ? "Bạn chưa được gán trực kênh nào — nhờ quản trị vào Người dùng → Sửa → tick kênh." : 'Chưa có kênh có Inbox. Vào <a href="#/channels">Channels</a> → ＋ Thêm kênh → chọn <b>Facebook Fanpage</b> / <b>Instagram</b> (Kết nối nhanh với HoiAI) <b>Zalo OA</b> (Kết nối OA), hoặc <b>zalo_personal</b> / <b>whatsapp_personal</b> (Kết nối QR).') + "</div>";
         top.style.display = "none"; return;
       }
       sel.innerHTML = S.channels.map(function (c) { return '<option value="' + c.id + '">' + esc(c.name) + " · " + esc(c.platform || "Zalo") + "</option>"; }).join("");

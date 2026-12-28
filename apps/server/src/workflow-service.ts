@@ -244,6 +244,8 @@ export class WorkflowService {
               ? "chat id Telegram (số; nhóm là số âm)"
               : c.kind === "facebook" || c.kind === "instagram"
                 ? "mã khách (PSID/IGSID) trong Inbox — Meta chỉ cho nhắn trong 24 giờ kể từ tin cuối của khách"
+                : c.kind === "zalo"
+                  ? "mã khách trong Inbox — Zalo chỉ cho OA nhắn trong 7 ngày kể từ tương tác cuối của khách"
               : "chatKey của cuộc trò chuyện (xem danh sách chats)",
         });
       }

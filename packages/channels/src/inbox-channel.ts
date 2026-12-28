@@ -3,13 +3,14 @@ import type { Channel } from "./types.js";
 /**
  * Kênh có Inbox trực chat: mọi tin đến/đi được lưu để nhân viên cùng xem, trả lời tay,
  * bật/tắt AI theo từng hội thoại. Gồm kênh tài khoản cá nhân (Zalo, WhatsApp — đăng nhập QR)
- * và kênh Trang Meta (Facebook Fanpage, Instagram Business — nối qua hub).
+ * kênh Trang Meta (Facebook Fanpage, Instagram Business — nối qua hub) và Zalo Official Account.
  */
 export const INBOX_PLATFORM_LABEL: Record<string, string> = {
   zalo_personal: "Zalo",
   whatsapp_personal: "WhatsApp",
   facebook: "Facebook",
   instagram: "Instagram",
+  zalo: "Zalo OA",
 };
 
 export const INBOX_CHANNEL_KINDS = Object.keys(INBOX_PLATFORM_LABEL);
@@ -93,5 +94,6 @@ export function inboxCapabilitiesOf(ch: InboxChannel | null | undefined, kind?: 
   if (kind === "facebook" || kind === "instagram") {
     return { groups: false, phoneLookup: false, syncContacts: false, reactions: false, newConversation: false, mcp: false, files: true, photoAi: true, comments: true };
   }
+  if (kind === "zalo") return { ...PERSONAL_CAPS, groups: false, phoneLookup: false, syncContacts: false, reactions: false, newConversation: false, mcp: false, files: true, photoAi: true };
   return PERSONAL_CAPS;
 }

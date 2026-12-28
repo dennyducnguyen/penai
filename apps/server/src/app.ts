@@ -200,7 +200,6 @@ import {
   isChannelKindSupported,
   supportedChannelKinds,
   parseWhatsappWebhook,
-  parseZaloWebhook,
   parseFeishuWebhook,
   isPersonalChannel,
   isPersonalChannelKind,
@@ -298,6 +297,7 @@ import { registerChatHistoryRoutes } from "./chat-history.js";
 import { HISTORY_SCOPES } from "./mcp-history-tools.js";
 import { handleSessionList, hasHistoryQuery, registerSessionHistoryRoutes } from "./session-history.js";
 import { registerInboxRoutes } from "./inbox.js";
+import { registerZaloOaRoutes } from "./zalo-oa-channels.js";
 import { registerMetaRoutes, unregisterMetaWebhook } from "./meta-channels.js";
 import { registerMetaAppRoutes } from "./meta-apps.js";
 import { CHANNEL_SCOPES } from "./mcp-channel-tools.js";
@@ -813,6 +813,7 @@ export function buildApp(deps: AppDeps): FastifyInstance {
   // Inbox Zalo cá nhân (trực chat nhiều người) + PenAI MCP server (Claude/ChatGPT gọi vào)
   registerInboxRoutes(app, { db, dataDir: deps.config.dataDir });
   registerMetaRoutes(app, { db });
+  registerZaloOaRoutes(app, { db });
   registerMetaAppRoutes(app, { db });
   registerMcpServerRoutes(app, { db, dataDir: deps.config.dataDir, config: deps.config, workflows: getWorkflowService(deps), wsdb: getWsdbService(deps) });
 
@@ -914,7 +915,7 @@ export function buildApp(deps: AppDeps): FastifyInstance {
     return reply.code(403).send("forbidden");
   });
 
-  // Webhook chung cho các kênh webhook-driven (zalo, feishu)
+  // Webhook chung cho các kênh webhook-driven (feishu)
   const handleChannelWebhook = async (
     channelId: string,
     msgs: ReturnType<typeof parseWhatsappWebhook>,
@@ -932,12 +933,6 @@ export function buildApp(deps: AppDeps): FastifyInstance {
       }
     }
   };
-
-  app.post("/webhooks/zalo/:channelId", async (req, reply) => {
-    const { channelId } = req.params as { channelId: string };
-    void handleChannelWebhook(channelId, parseZaloWebhook(channelId, req.body));
-    return reply.send({ ok: true });
-  });
 
   app.post("/webhooks/feishu/:channelId", async (req, reply) => {
     const { channelId } = req.params as { channelId: string };
@@ -1978,6 +1973,9 @@ export function buildApp(deps: AppDeps): FastifyInstance {
         .code(400)
         .send({ error: `Kind chưa hỗ trợ. Có: ${supportedChannelKinds().join(", ")}` });
     }
+    if (body.kind === "zalo") {
+      return reply.code(400).send({ error: "Kênh Zalo OA tạo bằng POST /v1/channels/zalo-oa/connect (App ID, khóa bí mật, OA Secret Key, Refresh Token)" });
+    }
     if (!isPersonalChannelKind(body.kind) && !body.token.trim()) {
       return reply.code(400).send({ error: "Channel này cần token / credential" });
     }
@@ -2015,6 +2013,9 @@ export function buildApp(deps: AppDeps): FastifyInstance {
     if (!existing) return reply.code(404).send({ error: "Channel không tồn tại" });
     if (b.token && isMetaChannelKind(existing.kind)) {
       return reply.code(400).send({ error: "Kênh Facebook/Instagram đổi token bằng nút Kết nối Trang → dán mã kết nối mới" });
+    }
+    if (b.token && existing.kind === "zalo") {
+      return reply.code(400).send({ error: "Kênh Zalo OA đổi khóa bằng nút Kết nối OA" });
     }
     let agentId: string | undefined;
     if (b.agentKey) {

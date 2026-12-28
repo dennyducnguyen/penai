@@ -38,6 +38,7 @@ const CHANNEL_LABELS: Record<string, string> = {
   telegram: "Telegram",
   zalo_personal: "Zalo cá nhân",
   whatsapp_personal: "WhatsApp cá nhân",
+  zalo: "Zalo OA",
   zalo_oa: "Zalo OA",
   msteams: "Microsoft Teams",
   discord: "Discord",

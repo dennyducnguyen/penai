@@ -470,11 +470,15 @@ createServer(async (req, res) => {
   if (path === "/v1/channels/meta/connect") return json({ error: "Máy chủ giả: không kết nối thật" }, 400);
   if (/^\/v1\/channels\/[^/]+\/meta$/.test(path)) return json({ kind: "facebook", page: { id: "1065", name: "Thời Trang KOS", avatar: "", igAccountId: "", igUsername: "" }, hubUrl: "https://chat.hoiai.vn", webhookUrl: "http://127.0.0.1:" + port + "/webhooks/meta/fb1", registeredUrl: "", registeredAt: new Date().toISOString(), registerError: null, status: { running: true, connected: true, error: null, authError: null, lastWebhookAt: null, account: null } });
   if (path === "/v1/channels" && method === "GET") return json({ channels: [
+    { id: "zoa1", kind: "zalo", name: "Shop OA", agentId: "a1", agentKey: "tro-ly", agentName: "Trợ lý", enabled: true, requirePairing: false, config: { oaName: "Shop OA" } },
     { id: "fb1", kind: "facebook", name: "Thời Trang KOS", agentId: "a1", agentKey: "tro-ly", agentName: "Trợ lý", enabled: true, requirePairing: false, config: { pageId: "1065", pageName: "Thời Trang KOS" } },
     { id: "c1", kind: "zalo_personal", name: "Zalo bán hàng", agentId: "a1", agentKey: "tro-ly", agentName: "Trợ lý", enabled: true, requirePairing: true, config: {} },
   ], supportedKinds: ["telegram", "discord", "slack", "whatsapp", "zalo", "zalo_personal", "whatsapp_personal", "feishu", "msteams", "facebook", "instagram"] });
   if (path === "/v1/channel-pairings/pending") return json({ pending: [] });
   if (path === "/v1/meta-apps" && method === "GET") return json({ apps: [{ id: "ma1", name: "App shop", appId: "1234567890", loginConfigId: "", verifyToken: "pvt_demo", redirectUri: "http://127.0.0.1:" + port + "/oauth/meta/callback", webhookUrl: "http://127.0.0.1:" + port + "/webhooks/meta-app/ma1", loggedIn: true, fbUserName: "Nguyễn Văn A", tokenExpiresAt: new Date(Date.now() + 50 * 86400000).toISOString(), tokenExpired: false, grantedScopes: ["pages_messaging", "pages_manage_posts"], channels: 1 }], ready: true });
+  if (path === "/v1/channels/zalo-oa/info") return json({ webhookUrl: "http://127.0.0.1:" + port + "/webhooks/zalo", guideUrl: "https://help.penai.vn/zalo-oa/" });
+  if (path === "/v1/channels/zalo-oa/connect") return json({ channel: { id: "zoa1", kind: "zalo", name: "Shop OA" }, created: true, warnings: [] });
+  if (/^\/v1\/channels\/[^/]+\/zalo-oa$/.test(path)) return json({ oa: { id: "388613280878808645", name: "Shop OA", packageName: "Tăng trưởng" }, appId: "360846524940903967", webhookUrl: "", guideUrl: "", status: { running: true, connected: true, account: null, authError: null, refreshError: null, tokenExpiresAt: new Date(Date.now() + 20 * 3600_000).toISOString(), lastWebhookAt: new Date().toISOString(), webhookError: null, lastSendError: null } });
   if (path === "/v1/meta-apps/ma1/pages") return json({ pages: [{ id: "1065", name: "Thời Trang KOS", avatar: "", facebookChannelId: "fb1", instagram: { id: "1784", username: "kosshop", name: "KOS", avatar: "", channelId: null } }] });
   // ----- Providers (giả) + Kết nối HoiAI bằng mã kích hoạt (lần hỏi thứ 3 thì "Đồng ý") -----
   if (path === "/v1/providers" && method === "GET") {

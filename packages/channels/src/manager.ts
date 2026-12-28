@@ -4,7 +4,7 @@ import { TelegramChannel } from "./telegram.js";
 import { DiscordChannel } from "./discord.js";
 import { SlackChannel } from "./slack.js";
 import { WhatsappChannel } from "./whatsapp.js";
-import { ZaloOaChannel } from "./zalo.js";
+import { ZaloOaChannel } from "./zalo-oa.js";
 import { ZaloPersonalChannel } from "./zalo-personal.js";
 import { WhatsappPersonalChannel } from "./whatsapp-personal.js";
 import { FeishuChannel } from "./feishu.js";
