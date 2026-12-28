@@ -1660,9 +1660,10 @@ export const INDEX_HTML = `<!doctype html>
   // ----- Zalo Official Account -----
   function zaloOaGuideHtml(webhook, guide) {
     return '<div style="font-size:.85rem;line-height:1.65;padding:10px 12px;border:1px solid var(--border);border-radius:10px">' +
+      '<div style="margin-bottom:8px;padding:6px 10px;border-left:3px solid #f59e0b;background:rgba(245,158,11,.12);border-radius:6px"><b>Cần gói OA trả phí từ Tăng trưởng trở lên</b> (OA đã xác thực). Gói Cơ bản và Tiêu chuẩn không có OpenAPI: PenAI chỉ nhận được tin, không trả lời được. <a href="https://zalo.solutions/oa/pricing" target="_blank" rel="noopener">Bảng giá Zalo</a></div>' +
       '<div class="row" style="justify-content:space-between;align-items:center"><b>Cách nối Zalo OA</b><a href="' + esc(guide) + '" target="_blank" rel="noopener">📖 Hướng dẫn chi tiết từng bước</a></div>' +
       '<ol style="margin:6px 0 8px;padding-left:20px">' +
-      '<li>Vào <a href="https://developers.zalo.me/apps" target="_blank" rel="noopener">developers.zalo.me</a>, tạo ứng dụng, bật <b>Đang hoạt động</b> và liên kết với OA. Gói OA phải có OpenAPI.</li>' +
+      '<li>Vào <a href="https://developers.zalo.me/apps" target="_blank" rel="noopener">developers.zalo.me</a>, tạo ứng dụng, bật <b>Đang hoạt động</b> và liên kết với OA.</li>' +
       '<li>Ở mục <b>Xác thực domain</b>, thêm <code>' + esc(webhook.split("/")[2] || "") + '</code>, chọn <b>Tải tệp HTML lên trang web của bạn</b>, tải tệp về rồi <button type="button" class="ghost sm" data-zvbtn>⬆ Tải tệp lên PenAI</button><input type="file" accept=".html,.htm,text/html" data-zvfile hidden> <span data-zvmsg></span></li>' +
       '<li>Ở mục <b>Webhook</b> của ứng dụng, dán địa chỉ bên dưới và chép <b>OA Secret Key</b>.</li>' +
       '<li>Bật các sự kiện <b>người dùng gửi tin nhắn</b> và <b>OA gửi tin nhắn</b>; tắt <b>Lọc cú pháp</b>.</li>' +
@@ -1712,24 +1713,25 @@ export const INDEX_HTML = `<!doctype html>
     dlg.innerHTML = '<h3 style="margin:0 0 8px">Kết nối Zalo OA — ' + esc(ch.name) + '</h3><div id="zoBody" class="muted">Đang tải...</div>' +
       '<div id="zoGuide" style="margin-top:12px"></div>' +
       '<div style="margin-top:12px"><b>Đổi khóa / kết nối lại</b> <span class="muted" style="font-size:.8rem">— chỉ điền ô cần đổi</span></div>' + zaloOaFieldsHtml(true) +
-      '<div class="dialog-actions"><button class="ghost" id="zoClose">Đóng</button><button class="ghost" id="zoReload">Tải lại trạng thái</button><button id="zoSave">Lưu khóa</button></div><div id="zoMsg" style="margin-top:6px"></div>';
+      '<div class="dialog-actions"><button class="ghost" id="zoClose">Đóng</button><button class="ghost" id="zoReload">Kiểm tra lại với Zalo</button><button id="zoSave">Lưu khóa</button></div><div id="zoMsg" style="margin-top:6px"></div>';
     document.body.appendChild(dlg); dlg.showModal();
     fillZaloOaGuide($("#zoGuide", dlg));
     $("#zoClose", dlg).onclick = function () { dlg.close(); dlg.remove(); if (onDone) onDone(); };
     function when(v) { return v ? esc(new Date(v).toLocaleString("vi-VN")) : ""; }
-    function load() {
-      api("/v1/channels/" + ch.id + "/zalo-oa").then(function (j) {
+    function load(check) {
+      var btn = $("#zoReload", dlg); btn.disabled = true;
+      (check ? api("/v1/channels/" + ch.id + "/zalo-oa/check", { method: "POST", body: {} }) : api("/v1/channels/" + ch.id + "/zalo-oa")).then(function (j) {
         var st = j.status, oa = j.oa || {};
         var bad = function (t) { return ' <span class="err">' + esc(t) + "</span>"; };
         $("#zoBody", dlg).className = "";
         $("#zoBody", dlg).innerHTML = '<div style="line-height:1.8"><b>' + esc(oa.name || "Chưa đọc được tên OA") + "</b>" + (oa.id ? ' <span class="muted">· OA ' + esc(oa.id) + (oa.packageName ? " · gói " + esc(oa.packageName) : "") + "</span>" : "") + "<br>" +
-          "Trạng thái: " + (!st ? '<span class="pill">kênh đang tạm dừng</span>' : (st.connected ? '<span class="pill ok">đang hoạt động</span>' : '<span class="pill err">chưa sẵn sàng</span>') + (st.authError ? bad(st.authError) : "")) + "<br>" +
+          "Trạng thái: " + (!st ? '<span class="pill">kênh đang tạm dừng</span>' : (st.connected ? (st.planWarning ? '<span class="pill err">chỉ nhận được tin</span>' + bad(st.planWarning) : '<span class="pill ok">đang hoạt động</span>') : '<span class="pill err">chưa sẵn sàng</span>') + (st.authError ? bad(st.authError) : "")) + "<br>" +
           (st ? "Token: " + (st.tokenExpiresAt ? '<span class="muted">hạn tới ' + when(st.tokenExpiresAt) + ", PenAI tự gia hạn</span>" : '<span class="muted">chưa rõ hạn</span>') + (st.refreshError && st.refreshError !== st.authError ? bad("Lần gia hạn gần nhất lỗi: " + st.refreshError) : "") + "<br>" +
           "Tin gần nhất từ Zalo: " + (st.lastWebhookAt ? '<span class="pill ok">' + when(st.lastWebhookAt) + "</span>" : '<span class="muted">chưa có (từ lúc máy chủ khởi động) — khai webhook rồi nhắn thử vào OA</span>') + (st.webhookError ? bad(st.webhookError) : "") +
           (st.lastSendError ? "<br>Lỗi gửi gần nhất:" + bad(st.lastSendError) : "") : "") + "</div>";
-      }).catch(function (e) { $("#zoBody", dlg).innerHTML = '<span class="err">' + esc(e.message) + "</span>"; });
+      }).catch(function (e) { $("#zoBody", dlg).innerHTML = '<span class="err">' + esc(e.message) + "</span>"; }).then(function () { btn.disabled = false; });
     }
-    $("#zoReload", dlg).onclick = load;
+    $("#zoReload", dlg).onclick = function () { load(true); };
     $("#zoSave", dlg).onclick = function () {
       var body = zaloOaValues(dlg), btn = this;
       if (!Object.keys(body).length) { $("#zoMsg", dlg).innerHTML = '<span class="err">Điền ít nhất một ô cần đổi</span>'; return; }
@@ -2250,7 +2252,7 @@ export const INDEX_HTML = `<!doctype html>
             "<td><code>" + esc(channelKindLabel(r.kind)) + "</code></td><td>" + esc(r.name) + "</td>" +
             "<td>" + (r.agentName ? esc(r.agentName) + " <code>" + esc(r.agentKey) + "</code>" : "<span class='err'>chưa gắn</span>") + "</td>" +
             "<td>" + (r.requirePairing ? '<span class="pill">duyệt tay</span>' : '<span class="pill ok">mở</span>') + "</td>" +
-            "<td>" + (r.enabled ? '<span class="pill ok">đang chạy</span>' : '<span class="pill">tạm dừng</span>') + "</td>";
+            "<td>" + (r.enabled ? (r.warning ? '<span class="pill err">⚠ cần xử lý</span><div class="err" style="font-size:.78rem;max-width:320px;margin-top:3px">' + esc(r.warning) + "</div>" : '<span class="pill ok">đang chạy</span>') : '<span class="pill">tạm dừng</span>') + "</td>";
           var td = el("td");
           if (isScoped()) { tr.appendChild(td); return tr; }
           var edit = el("button", { "class": "ghost sm" }, "Sửa");
@@ -4896,7 +4898,7 @@ ${LIBRARY_EDITOR_UI}
   var IBX_RX_SRC = { web: "nhân viên", auto: "tự thả", mcp: "ứng dụng AI", app: "điện thoại", zalo: "", peer: "" };
 
   PAGES.inbox = function () {
-    var m = page("Inbox", "Nhiều người cùng xem và trả lời khách trên Zalo cá nhân, WhatsApp cá nhân, Fanpage Facebook, Instagram. Nhân viên trả lời (ở đây hoặc trên điện thoại / Meta Business Suite) thì AI tự tạm im trong hội thoại đó.");
+    var m = page("Inbox", "Nhiều người cùng xem và trả lời khách trên Zalo cá nhân, WhatsApp cá nhân, Zalo OA, Fanpage Facebook, Instagram. Nhân viên trả lời (ở đây hoặc trên điện thoại / trang Chat của Zalo OA / Meta Business Suite) thì AI tự tạm im trong hội thoại đó.");
     m.className = "fill pad";
     var touch = (function () { try { return window.matchMedia("(pointer: coarse)").matches; } catch (e) { return false; } })();
     var mobile = function () { return window.matchMedia("(max-width: 760px)").matches; };
@@ -4930,7 +4932,7 @@ ${LIBRARY_EDITOR_UI}
     function renderStatus() {
       var c = chInfo(), st = $("#ibxSt");
       if (!c) { st.innerHTML = ""; return; }
-      st.innerHTML = (c.connected ? '<span class="pill ok">đã kết nối</span> ' + esc(c.account ? c.account.name : "") : '<span class="pill err">chưa kết nối</span> <span class="muted">— quản trị vào Channels → ' + (isMetaKind(c.kind) ? "Kết nối Trang" : c.kind === "zalo" ? "Kết nối OA" : "Kết nối QR") + "</span>") +
+      st.innerHTML = (c.connected ? (c.warning ? '<span class="pill err">⚠ chỉ nhận được tin</span> <span class="err">' + esc(c.warning) + "</span> " : '<span class="pill ok">đã kết nối</span> ') + esc(c.account ? c.account.name : "") : '<span class="pill err">chưa kết nối</span> <span class="muted">— quản trị vào Channels → ' + (isMetaKind(c.kind) ? "Kết nối Trang" : c.kind === "zalo" ? "Kết nối OA" : "Kết nối QR") + "</span>") +
         (c.inbox ? "" : ' · <span class="err">đang TẮT lưu nội dung</span>') +
         (c.mcpReadMessages ? ' · <span class="pill" title="Ứng dụng AI bên ngoài (MCP) được đọc hội thoại của kênh này">🔓 AI ngoài đọc được tin</span>' : "") +
         (c.agentReply === false ? ' · <span class="pill" title="Channels → Sửa → Agent tự trả lời">🤖 AI đang tắt</span>' : "") +

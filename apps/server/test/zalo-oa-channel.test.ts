@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { PenaiConfigSchema, decryptSecret } from "@penai/shared";
-import { createDb, getChannelById, type DbHandle } from "@penai/db";
+import { createDb, getChannelById, listUnnamedInboxThreads, setInboxThreadName, type DbHandle } from "@penai/db";
 import { createTestFixtures, setupTestDatabase, TEST_APP_URL, type TestFixtures } from "@penai/db/testing";
 import { createProviderRegistry, type ChatResponse } from "@penai/providers";
 import { createDefaultToolRegistry } from "@penai/tools";
@@ -154,6 +154,15 @@ describe("Kênh Zalo OA", () => {
     });
     expect(got.messages.map((x) => [x.direction, x.source])).toEqual([["in", "peer"], ["out", "agent"]]);
     expect(sends.at(-1)).toMatchObject({ recipient: { user_id: USER }, message: { text: "Dạ còn size M ạ" } });
+  });
+
+  it("khách đang hiện mã số → bấm kiểm tra thì đọc lại tên", async () => {
+    const ctx = systemContext(fx.wsA);
+    await setInboxThreadName(dbh.db, ctx, id, USER, USER);
+    expect(await listUnnamedInboxThreads(dbh.db, ctx, id)).toEqual([USER]);
+    const res = await app.inject({ method: "POST", url: `/v1/channels/${id}/zalo-oa/check`, headers: auth(), payload: {} });
+    expect(res.json()).toMatchObject({ oa: { packageName: "Tăng trưởng" }, status: { planWarning: null } });
+    expect(await until(async () => (await messages()).thread?.name === "Khách Một")).toBe(true);
   });
 
   it("nhân viên gửi tệp từ Inbox", async () => {

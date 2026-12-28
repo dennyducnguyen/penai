@@ -305,6 +305,16 @@ export async function upsertInboxContacts(
   });
 }
 
+/** Hội thoại riêng đã có tin nhưng chưa có tên (trống hoặc đang dùng mã số làm tên), mới nhất trước. */
+export async function listUnnamedInboxThreads(db: Db, ctx: WorkspaceContext, channelId: string, limit = 100): Promise<string[]> {
+  return withWorkspace(db, ctx, async (tx) => {
+    const res = await tx.execute(sql`SELECT thread_id FROM inbox_threads
+      WHERE channel_id = ${channelId} AND kind = 'direct' AND (name = '' OR name = thread_id) AND last_message_at IS NOT NULL
+      ORDER BY last_message_at DESC LIMIT ${limit}`);
+    return (res.rows as Raw[]).map((r) => String(r.thread_id));
+  });
+}
+
 /** Cập nhật tên hội thoại (vd tên nhóm tra được sau). */
 export async function setInboxThreadName(
   db: Db,

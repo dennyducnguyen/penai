@@ -6,6 +6,7 @@
  * - GET  /v1/channels/:id/zalo-oa: trạng thái token, webhook, lỗi gửi gần nhất.
  * - POST /v1/channels/zalo-oa/verify-domain: nhận tệp zalo_verifier….html (Zalo đòi xác thực tên miền trước khi
  *   cho khai webhook), phục vụ lại ở gốc tên miền: GET /zalo_verifier….html.
+ * - POST /v1/channels/:id/zalo-oa/check: hỏi lại Zalo gói OA + tên khách ngay, rồi trả trạng thái.
  * - POST /webhooks/zalo: một địa chỉ chung cho mọi OA, tìm kênh theo mã ứng dụng + mã OA rồi kiểm chữ ký.
  *
  * Tài liệu: docs/zalo-oa.md.
@@ -23,6 +24,7 @@ import {
   refreshZaloOaToken,
   serializeZaloOaCredentials,
   zaloOaEventKeys,
+  zaloOaPlanWarning,
   type ZaloOaCredentials,
   type ZaloOaError,
   type ZaloOaInfo,
@@ -192,6 +194,9 @@ export function registerZaloOaRoutes(app: FastifyInstance, deps: { db: Db; dataD
       if (dup) existing = await pause(dup.id);
     }
 
+    const plan = info ? zaloOaPlanWarning(info.packageName) : null;
+    if (plan) warnings.push(plan);
+
     const tokenEncrypted = encryptSecret(serializeZaloOaCredentials(creds));
     const config = {
       ...(existing ? configOf(existing) : {}),
@@ -230,20 +235,24 @@ export function registerZaloOaRoutes(app: FastifyInstance, deps: { db: Db; dataD
     });
   });
 
-  app.get("/v1/channels/:id/zalo-oa", async (req, reply) => {
+  const statusRoute = (check: boolean) => async (req: FastifyRequest, reply: FastifyReply) => {
     if (!admin(req, reply)) return;
     const row = await getChannelById(db, req.authCtx, (req.params as { id: string }).id);
     if (!row || row.kind !== "zalo") return reply.code(404).send({ error: "Không có kênh Zalo OA này" });
     const rt = channelHandlers.get(row.id)?.channel;
+    if (check && rt instanceof ZaloOaChannel) await rt.recheck();
     const cfg = configOf(row);
+    const status = rt instanceof ZaloOaChannel ? rt.status() : null;
     return {
-      oa: { id: cfg["oaId"] ?? "", name: cfg["oaName"] ?? "", packageName: cfg["oaPackage"] ?? "" },
+      oa: { id: cfg["oaId"] ?? "", name: cfg["oaName"] ?? "", packageName: status?.packageName || (cfg["oaPackage"] ?? "") },
       appId: cfg["appId"] ?? "",
       webhookUrl: webhookUrl(),
       guideUrl: ZALO_OA_GUIDE_URL,
-      status: rt instanceof ZaloOaChannel ? rt.status() : null,
+      status,
     };
-  });
+  };
+  app.get("/v1/channels/:id/zalo-oa", statusRoute(false));
+  app.post("/v1/channels/:id/zalo-oa/check", statusRoute(true));
 
   // Cần body GỐC để kiểm chữ ký → bộ đọc body riêng cho nhóm route này
   void app.register(async (scoped) => {

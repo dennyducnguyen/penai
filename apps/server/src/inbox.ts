@@ -840,6 +840,7 @@ export function registerInboxRoutes(app: FastifyInstance, deps: { db: Db; dataDi
           enabled: c.enabled,
           connected: rt?.isConnected() ?? false,
           account: rt?.accountInfo() ?? null,
+          warning: rt?.warning?.() ?? null,
           inbox: cfg.enabled,
           pauseMinutes: cfg.pauseMinutes,
           mcpReadMessages: cfg.mcpReadMessages,

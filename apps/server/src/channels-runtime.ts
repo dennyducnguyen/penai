@@ -18,6 +18,7 @@ import {
   updateChannel,
   upsertInboxObservedPeer,
   getInboxThreadAgentBlock,
+  listUnnamedInboxThreads,
   createPublishedFile,
   type EnabledChannel,
   recordTraceSafe,
@@ -1077,7 +1078,7 @@ function buildChannel(
       // Instagram chỉ nhận đính kèm bằng URL → link công khai có hạn cho file gửi đi
       // Zalo OA: link tải cho loại tệp Zalo không nhận, nén ảnh về dưới 1 MB
       ...(isMetaChannelKind(ch.kind) || ch.kind === "zalo" ? { publishFile: channelPublishFile(rt, ch.workspaceId) } : {}),
-      ...(ch.kind === "zalo" ? { shrinkImage: shrinkToJpeg } : {}),
+      ...(ch.kind === "zalo" ? { shrinkImage: shrinkToJpeg, listUnnamedThreads: () => listUnnamedInboxThreads(rt.db.db, systemContext(ch.workspaceId), ch.id) } : {}),
     });
     channelHandlers.set(ch.id, { handler, channel, workspaceId: ch.workspaceId });
     return channel;

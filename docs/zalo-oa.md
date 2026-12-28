@@ -29,6 +29,7 @@ Tệp `zalo_verifier….html` người quản trị tải lên nằm ở `<dataD
 
 ## Giới hạn của Zalo
 
+- OpenAPI chỉ có từ gói Tăng trưởng (lỗi `-224`). Gói thấp hơn vẫn nhận webhook, đọc được `getoa` (có tên gói) và gia hạn được token, nhưng không gửi tin và không đọc được tên khách → `planWarning`. Kênh kiểm lại mỗi 10 phút khi đang vướng, mở được thì đọc lại tên khách chưa có tên.
 - Gửi trong 7 ngày kể từ tương tác cuối của khách.
 - Chữ 2.000 ký tự mỗi tin; ảnh JPG/PNG 1 MB; tệp PDF/DOC/DOCX/CSV 5 MB. Ảnh, tệp gửi đi Zalo lưu tối đa 7 ngày.
 - Chưa hỗ trợ: nhóm chat GMF, khách ẩn danh, tin giao dịch / ZBS.
