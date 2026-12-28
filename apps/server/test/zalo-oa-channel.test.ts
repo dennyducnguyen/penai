@@ -12,6 +12,7 @@ import { parseZaloOaCredentials, type ChannelManager } from "@penai/channels";
 import { buildApp } from "../src/app.js";
 import { systemContext, type RuntimeDeps } from "../src/agent-runtime.js";
 import { startChannels } from "../src/channels-runtime.js";
+import { zaloVerifierCode } from "../src/zalo-oa-channels.js";
 
 const APP = "360846524940903967", OA = "388613280878808645", USER = "246845883529197922";
 let fx: TestFixtures, dbh: DbHandle, rt: RuntimeDeps, dir: string, manager: ChannelManager;
@@ -99,6 +100,22 @@ describe("Kênh Zalo OA", () => {
     expect((await app.inject({ method: "GET", url: "/webhooks/zalo" })).statusCode).toBe(200);
     // Khai webhook trước khi có kênh: vẫn 200 để Zalo không tắt webhook
     expect((await post(ev("m0", "x"))).json()).toEqual({ ok: true, accepted: 0 });
+  });
+
+  it("tải tệp xác thực tên miền lên → mở được công khai, bị cách ly; tệp khác bị từ chối", async () => {
+    const html = '<html><head><meta property="zalo-platform-site-verification" content="PEQp9g7M12f7nwWDXj" /></head></html>';
+    const up = (payload: Record<string, unknown>, headers = auth()) => app.inject({ method: "POST", url: "/v1/channels/zalo-oa/verify-domain", headers, payload });
+    const res = await up({ fileName: "zalo_verifierPEQp9g7M12f7nwWDXj (1).html", content: html });
+    expect(res.json()).toEqual({ path: "/zalo_verifierPEQp9g7M12f7nwWDXj.html", url: "https://penai.test/zalo_verifierPEQp9g7M12f7nwWDXj.html" });
+    const got = await app.inject({ method: "GET", url: "/zalo_verifierPEQp9g7M12f7nwWDXj.html" });
+    expect([got.statusCode, got.body]).toEqual([200, html]);
+    expect(got.headers["content-security-policy"]).toContain("sandbox");
+    expect((await app.inject({ method: "GET", url: "/zalo_verifierkhongcotepnay.html" })).statusCode).toBe(404);
+    expect((await app.inject({ method: "GET", url: "/zalo_verifier..%2F..%2Fpenai.env" })).statusCode).toBe(404);
+    expect((await up({ fileName: "index.html", content: "<script>1</script>" })).statusCode).toBe(400);
+    expect((await app.inject({ method: "POST", url: "/v1/channels/zalo-oa/verify-domain", payload: { fileName: "a.html", content: html } })).statusCode).toBe(401);
+    expect(zaloVerifierCode("PEQp9g7M12f7nwWDXj.html", "PEQp9g7M12f7nwWDXj")).toBe("PEQp9g7M12f7nwWDXj");
+    expect(zaloVerifierCode("../../x.html", "")).toBeNull();
   });
 
   it("thiếu khóa / agent sai → báo lỗi, chưa tiêu mất Refresh Token", async () => {
