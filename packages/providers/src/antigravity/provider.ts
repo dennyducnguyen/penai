@@ -4,7 +4,7 @@ import { mkdir, readFile, readdir, rm, stat, writeFile } from "node:fs/promises"
 import { randomUUID } from "node:crypto";
 import path from "node:path";
 import os from "node:os";
-import type { ToolCallData } from "@penai/shared";
+import { logger, type ToolCallData } from "@penai/shared";
 import { resolveCliCommand } from "../cli-path.js";
 import type {
   ChatRequest,
@@ -52,8 +52,8 @@ const ENVELOPE_SCHEMA = {
   required: ["action"],
 } as const;
 
-/** Model mặc định khi agent không chỉ định (user chốt 31/08/2026: Gemini 3.7 Flash). */
-export const DEFAULT_ANTIGRAVITY_MODEL = "gemini-3.7-flash-high";
+/** Model mặc định khi agent không chỉ định (Google đã gỡ dòng gemini-3.7-flash, 12/2026). */
+export const DEFAULT_ANTIGRAVITY_MODEL = "gemini-4-neon-high";
 
 const AUTH_URL_RE = /https:\/\/accounts\.google\.com\/o\/oauth2\/auth\?[^\s\x00-\x1f]+/;
 
@@ -534,6 +534,9 @@ export class AntigravityProvider implements Provider {
 
   // ===== Tạo ảnh (tool generate_image có sẵn trong CLI) =====
 
+  /** Model nền tạo ảnh đã bị gỡ → model đang thay (học từ lỗi của agy). */
+  private imageModelSwaps = new Map<string, string>();
+
   /**
    * Tạo / sửa ảnh bằng tool `generate_image` của agy. Test thật 13/09/2026 trên
    * VPS: tạo mới 23–34 s, sửa ảnh và dùng ảnh tham chiếu 35–53 s, chữ tiếng Việt
@@ -576,17 +579,34 @@ export class AntigravityProvider implements Provider {
         const dim = imageDimensions(firstRef);
         if (dim) ratio = aspectRatioFor(`${dim.width}x${dim.height}`);
       }
-      const model = req.model?.trim() || DEFAULT_ANTIGRAVITY_IMAGE_MODEL;
+      const wanted = req.model?.trim() || DEFAULT_ANTIGRAVITY_IMAGE_MODEL;
       const prompt = buildImagePrompt(req.prompt, refPaths, ratio);
-      const { stdout, stderr, code } = await this.run(
-        ["-p", prompt, "--model", model, "--output-format", "json", "--print-timeout", "280s"],
-        300_000,
-        req.signal,
-        { cwd, env: cliEnv() },
-      );
-      const result = parseJsonResult(stdout);
-      if (!result || result.status !== "SUCCESS") {
-        const msg = result?.error || result?.response || (stderr + "\n" + stdout).slice(0, 400);
+      const runWith = async (model: string) => {
+        const out = await this.run(
+          ["-p", prompt, "--model", model, "--output-format", "json", "--print-timeout", "280s"],
+          300_000,
+          req.signal,
+          { cwd, env: cliEnv() },
+        );
+        const result = parseJsonResult(out.stdout);
+        const failed = !result || result.status !== "SUCCESS";
+        const msg = failed
+          ? result?.error || result?.response || (out.stderr + "\n" + out.stdout).slice(0, 400)
+          : "";
+        return { result, code: out.code, failed, msg };
+      };
+      let attempt = await runWith(this.imageModelSwaps.get(wanted) ?? wanted);
+      // Model chỉ "chở" lời gọi generate_image nên đổi model không đổi chất lượng ảnh.
+      if (attempt.failed && isUnknownAgyModelError(attempt.msg)) {
+        const next = pickAgyImageModel((await this.listModels()).map((m) => m.slug));
+        if (next && next !== wanted) {
+          logger.warn(`Antigravity: model "${wanted}" không còn — tạo ảnh bằng "${next}"`);
+          this.imageModelSwaps.set(wanted, next);
+          attempt = await runWith(next);
+        }
+      }
+      const { result, code, failed, msg } = attempt;
+      if (!result || failed) {
         if (isAuthError(msg)) {
           this.authState = "needs_login";
           throw new Error("Antigravity chưa đăng nhập — bấm Đăng nhập Google trong trang Providers");
@@ -662,7 +682,18 @@ export class AntigravityProvider implements Provider {
  * Model "chở" lời gọi tool generate_image. Việc chỉ là gọi đúng tool nên dùng
  * mức low cho nhanh (đo 13/09/2026: 23 s so với 34 s của flash-high).
  */
-export const DEFAULT_ANTIGRAVITY_IMAGE_MODEL = "gemini-3.7-flash-low";
+export const DEFAULT_ANTIGRAVITY_IMAGE_MODEL = "gemini-4-neon-low";
+
+/** agy từ chối vì tên model không còn trong danh mục (Google đổi tên / gỡ model). */
+export function isUnknownAgyModelError(text: string): boolean {
+  return /invalid model selection|not recognized as a known model/i.test(text);
+}
+
+/** Model nền tạo ảnh lấy từ danh mục đang có: ưu tiên Gemini mức low, rồi medium. */
+export function pickAgyImageModel(slugs: string[]): string | null {
+  const gemini = slugs.filter((s) => /^gemini-/.test(s) && !/orchestrator/.test(s));
+  return gemini.find((s) => /-low$/.test(s)) ?? gemini.find((s) => /-medium$/.test(s)) ?? gemini[0] ?? null;
+}
 
 /** Tỷ lệ khung tool generate_image nhận. */
 const IMAGE_ASPECT_RATIOS = ["1:1", "4:5", "5:4", "3:4", "4:3", "2:3", "3:2", "9:16", "16:9", "21:9"];

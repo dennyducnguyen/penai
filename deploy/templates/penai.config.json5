@@ -60,10 +60,10 @@
         { provider: "codex", model: "gpt-6-sol" },
         { provider: "codex", model: "gpt-5.6-sol" },
         { provider: "claude-code", model: "sonnet" },
-        { provider: "antigravity", model: "gemini-3.7-flash-high" },
+        { provider: "antigravity", model: "gemini-4-neon-high" },
       ] },
       "penai-image": { route: [
-        { provider: "antigravity", kind: "images", model: "gemini-3.7-flash-low" },
+        { provider: "antigravity", kind: "images", model: "gemini-4-neon-low" },
         { provider: "codex", kind: "images", model: "gpt-image-2" },
       ] },
       "penai-image-codex": { route: [{ provider: "codex", kind: "images", model: "gpt-image-2" }] },

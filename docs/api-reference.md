@@ -78,7 +78,7 @@ curl https://ai.example.com/v1/models \
       "owned_by": "penai",
       "penai": {
         "streaming": "none",
-        "route": ["antigravity/gemini-3.7-flash-low", "codex/gpt-image-2"],
+        "route": ["antigravity/gemini-4-neon-low", "codex/gpt-image-2"],
         "kind": "images"
       }
     },
@@ -143,7 +143,7 @@ sửa trong `api.models` của file cấu hình).
 
 **Dự phòng tự động khi ChatGPT chạm limit (14/09/2026)**: gọi thẳng `codex/<model>` mà codex trả
 429 (limit 5 giờ), 5xx, hết tài khoản, hay 400 "model not supported" **trước khi có byte nào** →
-cùng lời gọi đó chạy tiếp trên `antigravity/gemini-3.7-flash-medium` (config `api.fallback`).
+cùng lời gọi đó chạy tiếp trên `antigravity/gemini-4-neon-medium` (config `api.fallback`).
 App không phải làm gì: response vẫn `model: "codex/gpt-5.6-sol"`, chỉ `penai.route` /
 `x-penai-route` báo provider thật. Chặng codex bị cooldown (tôn trọng `Retry-After`) rồi tự quay lại.
 Lưu ý antigravity chỉ chạy 1 tiến trình đồng thời — lúc codex nghẽn mà bắn nhiều request song song
@@ -175,12 +175,12 @@ Dùng: `"model": "claude-code/sonnet"`.
 ### Model của `antigravity` (Google Ultra)
 
 ```
-gemini-3.8-flash-{high,medium,low} · gemini-3.7-flash-{high,medium,low}
-gemini-3.6-flash-{high,medium,low} · gemini-3.1-pro-{high,low}
+gemini-4-neon-{xhigh,high,medium,low} · gemini-4-carbon-{high,medium,low}
+gemini-4-hydrogen-{xhigh,high,medium,low} · gemini-helium-{xhigh,high,medium,low}
 claude-sonnet-4-6 · claude-opus-4-6-thinking · gpt-oss-120b-medium
 ```
 
-Dùng: `"model": "antigravity/gemini-3.7-flash-high"`.
+Dùng: `"model": "antigravity/gemini-4-neon-high"`.
 **Lưu ý:** mức suy luận của Gemini đã nằm TRONG tên model (`-high`/`-medium`/`-low`); với những
 model đó `reasoning_effort` bị bỏ qua (tránh truyền trùng). Các model không có hậu tố mức —
 `claude-sonnet-4-6`, `claude-opus-4-6-thinking` — thì `reasoning_effort` vẫn có tác dụng.
@@ -524,7 +524,7 @@ SDK: JS truyền thẳng khóa `penai` vào `client.images.generate({...})`; Pyt
   "data": [{
     "url": "https://ai.example.com/f/<token>",
     "expires_at": "2026-09-13T17:32:50.018Z",
-    "penai": { "route": "antigravity/gemini-3.7-flash-low", "bytes": 705334 }
+    "penai": { "route": "antigravity/gemini-4-neon-low", "bytes": 705334 }
   }]
 }
 ```
@@ -536,7 +536,7 @@ Với `response_format: "b64_json"`:
 
 ```jsonc
 { "created": 1789234370,
-  "data": [{ "b64_json": "/9j/4AAQ...", "penai": { "route": "antigravity/gemini-3.7-flash-low", "bytes": 892871 } }] }
+  "data": [{ "b64_json": "/9j/4AAQ...", "penai": { "route": "antigravity/gemini-4-neon-low", "bytes": 892871 } }] }
 ```
 
 **Bẫy đã biết:**
@@ -660,7 +660,7 @@ suất riêng của API. Lưu lượng của người dùng thật được ưu 
    hoàn toàn — ngữ cảnh nằm trong `messages[]` bạn gửi).
 4. **`reasoning_effort` không có `off`, và agent mode đang bỏ qua mức thinking của agent.**
    Xem §3.2b — đây là hạn chế đã biết, chưa sửa.
-5. **Với model Gemini đã có hậu tố mức** (`gemini-3.7-flash-high`…), `reasoning_effort` bị bỏ qua —
+5. **Với model Gemini đã có hậu tố mức** (`gemini-4-neon-high`…), `reasoning_effort` bị bỏ qua —
    mức suy luận nằm sẵn trong tên model.
 6. **Model khả dụng phụ thuộc gói ChatGPT của tài khoản** (§2b) — gói hết hạn là mất model cao cấp
    ngay lập tức. Trường `model` trong phản hồi echo lại tên bạn gửi; `penai.route` mới là model

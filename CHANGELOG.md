@@ -4,6 +4,15 @@
 (tăng số LỚN khi có thay đổi phải làm thêm bước thủ công lúc nâng cấp; số VỪA khi thêm tính năng;
 số NHỎ khi sửa lỗi).
 
+## 1.33.2 — 2026-12-30
+
+- **Tạo ảnh bằng Antigravity (Gemini) chạy lại.** Google đã gỡ dòng `gemini-3.7-flash`, nên trợ lý tạo ảnh qua Antigravity báo lỗi `invalid model selection`. Nay mặc định là `gemini-4-neon-low`; sau này model nền lại bị gỡ thì PenAI tự chọn model đang có trên tài khoản, kể cả khi file cấu hình còn ghi tên cũ.
+- Bản cài mới: tên gọi tắt `penai-smart`, `penai-image` trỏ model Gemini đang còn dùng.
+
+Trợ lý nào đang chọn model `gemini-3.x` của Antigravity để **chat** thì vào Agents → Cấu hình chọn model khác. Bản đã cài: nếu `api.models` hoặc `api.fallback` trong `/etc/penai/penai.config.json5` còn ghi `gemini-3.7-flash-…` cho chat thì đổi sang `gemini-4-neon-…` rồi `sudo penai restart`.
+
+Cập nhật: `sudo penai update` hoặc Dashboard → Nâng cấp. Không có migration.
+
 ## 1.33.1 — 2026-12-28
 
 - **Zalo OA: cảnh báo khi gói OA không cho gửi tin.** Zalo chỉ mở OpenAPI từ gói **Tăng trưởng**; với gói Cơ bản hoặc Tiêu chuẩn, PenAI nhận được tin nhưng Zalo chặn trả lời. Nay hộp Thêm kênh nói rõ từ đầu, và Channels, Inbox, Kết nối OA hiện cảnh báo thay vì ghi "đã kết nối".
