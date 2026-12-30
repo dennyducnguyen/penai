@@ -37,7 +37,7 @@ export interface GeneratedImage {
 
 /** Bộ tạo ảnh của một provider (antigravity, codex native, OpenAI Images…). */
 export interface ImageBackend {
-  /** Nhãn route, vd "antigravity/gemini-3.7-flash-low". */
+  /** Nhãn route, vd "antigravity/gemini-4-neon-low". */
   name: string;
   /** Tên provider trong registry — khóa của ProviderGate. */
   provider: string;

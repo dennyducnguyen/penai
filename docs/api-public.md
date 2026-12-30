@@ -58,7 +58,7 @@ r = client.chat.completions.create(model="penai-fast",
 | `agent:<key>` | Chạy agent PenAI đầy đủ (tool, vault, trả file) |
 
 Các alias `penai-*` được khai sẵn trong file cấu hình lúc cài (`/etc/penai/penai.config.json5` → `api.models`,
-mặc định trỏ model `gpt-6-…` rồi `gpt-5.6-…` của ChatGPT, `sonnet` của Claude, `gemini-3.7-flash-*` của Antigravity).
+mặc định trỏ model `gpt-6-…` rồi `gpt-5.6-…` của ChatGPT, `sonnet` của Claude, `gemini-4-neon-*` của Antigravity).
 Tài khoản của bạn có model khác thì sửa route ở đó rồi `sudo penai restart`.
 
 **Nên dùng alias** (`penai-fast`…): route phía sau đổi được (hết quota tài khoản này → nhảy
@@ -70,7 +70,7 @@ Ba provider phía sau (danh sách model đầy đủ: `api-reference.md` §2b):
 |---|---|---|
 | `codex` | ChatGPT subscription | `gpt-5.6-sol`, `gpt-5.6-terra`, `gpt-5.6-luna`, `gpt-5.5` |
 | `claude-code` | Gói Claude Max qua CLI | `sonnet`, `opus`, `haiku`, `claude-sonnet-5` |
-| `antigravity` | Gói Google Ultra qua `agy` | `gemini-3.8-flash-high`, `gemini-3.1-pro-high` |
+| `antigravity` | Gói Google Ultra qua `agy` | `gemini-4-neon-high`, `gemini-4-carbon-high` |
 
 **Model khả dụng đổi theo gói ChatGPT của tài khoản** — gói hết hạn là model cao cấp biến mất ngay
 (đã xảy ra 13/09/2026). Dùng alias để có chặng dự phòng thay vì hardcode tên model.

@@ -1,4 +1,4 @@
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
@@ -6,6 +6,7 @@ import {
   AntigravityProvider,
   extractEnvelope,
   parseJsonResult,
+  pickAgyImageModel,
 } from "../src/antigravity/provider.js";
 
 
@@ -116,4 +117,38 @@ describe.skipIf(process.platform !== "linux")("antigravity đăng nhập — lu�
     expect(p.status().state).toBe("ok");
     await expect(p.startLogin()).rejects.toThrow(/đã đăng nhập sẵn/);
   }, 40_000);
+});
+
+describe("antigravity tạo ảnh — model nền bị gỡ", () => {
+  it("chọn model low đang có, bỏ orchestrator và model không phải Gemini", () => {
+    expect(pickAgyImageModel(["gemini-pro-orchestrator-low", "claude-x-low", "gemini-4-neon-high", "gemini-4-neon-low"])).toBe("gemini-4-neon-low");
+    expect(pickAgyImageModel(["gemini-9-high", "gemini-9-medium"])).toBe("gemini-9-medium");
+    expect(pickAgyImageModel(["claude-x-low"])).toBeNull();
+  });
+
+  it("agy báo model không còn → đổi model, thử lại, lần sau dùng luôn model mới", async () => {
+    const scratchDir = mkdtempSync(path.join(os.tmpdir(), "penai-agy-img-"));
+    try {
+      const p = new AntigravityProvider("antigravity", { scratchDir });
+      const used: string[] = [];
+      vi.spyOn(p as unknown as { run: (args: string[]) => Promise<unknown> }, "run").mockImplementation(async (args) => {
+        if (args[0] === "models") return { stdout: "gemini-9-high\tG9 High\ngemini-9-low\tG9 Low\n", stderr: "", code: 0 };
+        const model = args[args.indexOf("--model") + 1]!;
+        used.push(model);
+        if (model !== "gemini-9-low") {
+          return { stdout: "", stderr: `error: invalid model selection (--model "${model}"): not recognized as a known model`, code: 1 };
+        }
+        const images = path.join(scratchDir, "images");
+        const file = path.join(images, readdirSync(images)[0]!, "out.jpg");
+        writeFileSync(file, Buffer.from([0xff, 0xd8, 0xff, 0xe0]));
+        return { stdout: JSON.stringify({ status: "SUCCESS", response: file }), stderr: "", code: 0 };
+      });
+      expect((await p.generateImage({ prompt: "x", model: "gemini-cu-low" })).mime).toBe("image/jpeg");
+      expect(used).toEqual(["gemini-cu-low", "gemini-9-low"]);
+      await p.generateImage({ prompt: "x", model: "gemini-cu-low" });
+      expect(used).toEqual(["gemini-cu-low", "gemini-9-low", "gemini-9-low"]);
+    } finally {
+      rmSync(scratchDir, { recursive: true, force: true });
+    }
+  });
 });
